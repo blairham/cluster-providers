@@ -11,16 +11,35 @@ service stand-ins) install on any provider's cluster; a conformance suite every 
 against itself. Module `github.com/blairham/cluster-providers`, Go 1.27. Sessions satisfy
 `github.com/blairham/stack-spec`'s `engine.Session`.
 
-**Pre-release.** The repository is set up; the code has not landed yet. Until it does, `doc.go`
-is the whole module.
+**Pre-release.** The public API is in place as stubs with doc comments; each part is implemented
+in its own pull request. A stub returns an error matching `errors.ErrUnsupported`.
 
 ## Quick reference
 
 | | |
 | --- | --- |
-| `make build` | `go build ./...` |
-| `make test` | `go test -race ./...` (no cluster, no docker) |
+| `make build` | `go build` and `go vet` in every module |
+| `make test` | `go test -race` in every module (no cluster, no docker) |
 | `make fmt` / `make vet` / `make tidy` | gofumpt, `go vet`, `go mod tidy` |
+
+## Project structure
+
+| Path | Module | What it is |
+| --- | --- | --- |
+| `cluster/` | main | the contract: `Provider`, `Session`, `Capabilities`, grants, typed errors, `Driver` and `Registry` |
+| `existing/` | main | provider for a kubeconfig context the caller names |
+| `kind/` | main | provider for kind clusters, through the kind Go library |
+| `slot/` | main | the Lease-per-slot claim primitive |
+| `addon/` | main | the add-on interface |
+| `addons/prometheus/`, `addons/standins/` | main | add-ons with plain manifests |
+| `conformance/` | main | the suite every provider runs against itself |
+| `chart/` | own | renders a vendored Helm chart to objects; no releases, no fetching |
+| `vcluster/` | own | the layered provider and its `Exposure` |
+| `addons/chaosmesh/` | own | the Chaos Mesh add-on, from its vendored chart |
+
+The modules other than the main one need the Helm SDK. Each sub-module requires the main module at
+a tagged release and replaces it with `../` for development in this repository; the `require` line
+must name a release that has what it uses before the sub-module is released.
 
 ## Design decisions
 
@@ -39,6 +58,15 @@ is the whole module.
   carries it. The current kube context is never changed.
 - **Typed errors and typed capabilities**, never parsed stderr and never CLI advice.
 - **TLS is always verified.** Skip-verify is never a fallback.
+- **`kind` has two documented departures**, forced by the kind library: its container-runtime
+  commands inherit the embedding program's environment (the library runs them through a
+  package-level runner that cannot be given one without changing it for everyone), and its create
+  cannot be interrupted midway (a canceled `Ensure` returns at once; the half-made cluster is
+  already marked as owned, so `Delete` removes it). Both are in the package documentation. No
+  other package may depart from the rules.
+- **Add-ons are cloud-neutral.** The service stand-ins are plain Redis and Kafka at stable
+  in-cluster names; mapping them to a cloud's names belongs to a cloud-specific add-on bundle that
+  builds on them, not here.
 - **Heavy dependencies stay out of the main module.** A provider that needs the Helm SDK or a
   cloud SDK is its own Go module in this repository.
 
