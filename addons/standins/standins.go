@@ -8,9 +8,11 @@
 //
 // Its [Endpoints] are what a client needs to connect exactly as a workload in
 // the cluster does: address, TLS settings and the CA, and credentials as
-// Secret references, never values. A host that renames these services (to
-// the names a cloud gives them) layers that on top; the stand-ins themselves
-// are cloud-neutral.
+// Secret references, never values.
+//
+// The stand-ins are cloud-neutral by design. Giving them the names a cloud
+// service would have is the job of a cloud-specific add-on bundle that
+// builds on this one, never of this package.
 package standins
 
 import (

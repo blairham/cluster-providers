@@ -58,6 +58,15 @@ must name a release that has what it uses before the sub-module is released.
   carries it. The current kube context is never changed.
 - **Typed errors and typed capabilities**, never parsed stderr and never CLI advice.
 - **TLS is always verified.** Skip-verify is never a fallback.
+- **`kind` has two documented departures**, forced by the kind library: its container-runtime
+  commands inherit the embedding program's environment (the library runs them through a
+  package-level runner that cannot be given one without changing it for everyone), and its create
+  cannot be interrupted midway (a canceled `Ensure` returns at once; the half-made cluster is
+  already marked as owned, so `Delete` removes it). Both are in the package documentation. No
+  other package may depart from the rules.
+- **Add-ons are cloud-neutral.** The service stand-ins are plain Redis and Kafka at stable
+  in-cluster names; mapping them to a cloud's names belongs to a cloud-specific add-on bundle that
+  builds on them, not here.
 - **Heavy dependencies stay out of the main module.** A provider that needs the Helm SDK or a
   cloud SDK is its own Go module in this repository.
 
