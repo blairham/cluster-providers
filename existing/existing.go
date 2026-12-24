@@ -10,7 +10,8 @@
 // It creates nothing and owns nothing: Ensure returns a context that exists
 // and a [*cluster.UnsupportedError] for one that does not, and Delete refuses
 // every cluster with a [*cluster.NotOwnedError]. A [cluster.Ref]'s Name is the
-// context; empty means the file's current context.
+// context; empty means [Options.Context], and when that is empty too, the
+// file's current context.
 package existing
 
 import (
@@ -35,6 +36,9 @@ func Name() string { return "existing" }
 type Options struct {
 	// Kubeconfig is the absolute path of the kubeconfig file. Required.
 	Kubeconfig string `yaml:"kubeconfig" long:"kubeconfig" value-name:"PATH" description:"kubeconfig file of the existing cluster"`
+	// Context is the context used when a [cluster.Ref] names none. Empty
+	// means the file's current context.
+	Context string `yaml:"context" long:"context" value-name:"NAME" description:"kubeconfig context of the existing cluster"`
 }
 
 // Driver returns the driver that registers the provider.
@@ -72,12 +76,12 @@ func New(o Options) (cluster.Provider, error) {
 	if problems != nil {
 		return nil, &cluster.OptionsError{Provider: Name(), Problems: problems}
 	}
-	return &provider{NoGrants: cluster.NoGrants{Provider: Name()}, path: o.Kubeconfig}, nil
+	return &provider{NoGrants: cluster.NoGrants{Provider: Name()}, path: o.Kubeconfig, context: o.Context}, nil
 }
 
 type provider struct {
 	cluster.NoGrants
-	path string
+	path, context string
 }
 
 func (*provider) Name() string { return Name() }
@@ -91,10 +95,13 @@ func (p *provider) load(ref cluster.Ref) (string, []byte, error) {
 	}
 	name := ref.Name
 	if name == "" {
+		name = p.context
+	}
+	if name == "" {
 		name = cfg.CurrentContext
 	}
 	if _, ok := cfg.Contexts[name]; !ok || name == "" {
-		return "", nil, &cluster.NotFoundError{Provider: Name(), Ref: ref}
+		return "", nil, &cluster.NotFoundError{Provider: Name(), Ref: cluster.Ref{Name: name}}
 	}
 	cfg.CurrentContext = name
 	if err = clientcmdapi.MinifyConfig(cfg); err != nil {
