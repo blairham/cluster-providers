@@ -5,9 +5,11 @@ package cluster
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/blairham/stack-spec/engine"
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/clientcmd"
 )
 
 // Session is a connection to one cluster. It satisfies stack-spec's
@@ -54,6 +56,27 @@ type Object struct {
 // environment variable or default location. The API server's certificate is
 // verified; a kubeconfig that asks to skip verification is refused with a
 // [*InsecureError].
-func RESTConfig(_ context.Context, _ Session) (*rest.Config, error) {
-	return nil, unimplemented("RESTConfig")
+//
+// The API server's warnings are dropped rather than written to standard
+// error, since the library never writes to the process's streams; a caller
+// that wants them sets its own WarningHandler on the result.
+//
+// A kubeconfig that names a credential plugin (an exec entry) is accepted:
+// the plugin is the user's own choice of program, and client-go runs it with
+// the embedding program's environment plus the entry's env. That is the one
+// child process this module does not start with an explicit environment.
+func RESTConfig(ctx context.Context, s Session) (*rest.Config, error) {
+	kc, err := s.Kubeconfig(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("cluster: the session's kubeconfig: %w", err)
+	}
+	cfg, err := clientcmd.RESTConfigFromKubeConfig(kc)
+	if err != nil {
+		return nil, fmt.Errorf("cluster: the session's kubeconfig: %w", err)
+	}
+	if cfg.Insecure {
+		return nil, &InsecureError{Provider: s.Cluster().Provider}
+	}
+	cfg.WarningHandler = rest.NoWarnings{}
+	return cfg, nil
 }

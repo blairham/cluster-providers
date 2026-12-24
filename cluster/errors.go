@@ -4,8 +4,8 @@
 package cluster
 
 import (
-	"errors"
 	"fmt"
+	"strings"
 )
 
 // Error is a constant error, so sentinels are immutable values.
@@ -87,7 +87,10 @@ type UnknownProviderError struct {
 }
 
 func (e *UnknownProviderError) Error() string {
-	return fmt.Sprintf("unknown cluster provider %q (registered: %v)", e.Name, e.Known)
+	if len(e.Known) == 0 {
+		return fmt.Sprintf("unknown cluster provider %q (none is registered)", e.Name)
+	}
+	return fmt.Sprintf("unknown cluster provider %q (registered: %s)", e.Name, strings.Join(e.Known, ", "))
 }
 
 // OptionsError means a provider's options are bad. Problems lists every one.
@@ -97,7 +100,17 @@ type OptionsError struct {
 }
 
 func (e *OptionsError) Error() string {
-	return fmt.Sprintf("%s: bad options: %v", e.Provider, e.Problems)
+	return fmt.Sprintf("%s: bad options: %s", e.Provider, strings.Join(e.Problems, "; "))
+}
+
+// CapabilitiesError means a provider reported inconsistent capabilities.
+// Problems lists every one.
+type CapabilitiesError struct {
+	Problems []string
+}
+
+func (e *CapabilitiesError) Error() string {
+	return "inconsistent capabilities: " + strings.Join(e.Problems, "; ")
 }
 
 // DuplicateError means a name is already registered.
@@ -107,9 +120,4 @@ type DuplicateError struct {
 
 func (e *DuplicateError) Error() string {
 	return fmt.Sprintf("cluster provider %q is already registered", e.Name)
-}
-
-// unimplemented is what a stub returns until its pull request lands.
-func unimplemented(what string) error {
-	return fmt.Errorf("cluster: %s: %w", what, errors.ErrUnsupported)
 }

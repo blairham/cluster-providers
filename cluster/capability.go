@@ -3,6 +3,11 @@
 
 package cluster
 
+import (
+	"fmt"
+	"strings"
+)
+
 // Capabilities are what a cluster offers: typed facts its provider reports,
 // never guessed from a name. The zero value is a plain cluster that offers
 // nothing optional.
@@ -29,8 +34,63 @@ type Capabilities struct {
 	DefaultIngress bool
 }
 
-// Validate reports every inconsistency in c, or nil.
-func (c Capabilities) Validate() error { return unimplemented("Capabilities.Validate") }
+// Validate reports every inconsistency in c as a [*CapabilitiesError], or
+// nil.
+func (c Capabilities) Validate() error {
+	var problems []string
+	if c.Registry != nil && c.Registry.Push == "" {
+		problems = append(problems, "the image registry has no push host")
+	}
+	switch c.LoadBalancer {
+	case LoadBalancerNone, LoadBalancerProvided:
+	default:
+		problems = append(problems, fmt.Sprintf("unknown load-balancer mode %q", c.LoadBalancer))
+	}
+	if w := c.WorkloadIdentity; w != nil {
+		if w.Request != IdentityByAnnotation && w.Request != IdentityByAssociation {
+			problems = append(problems, fmt.Sprintf("unknown workload identity request %q", w.Request))
+		}
+		if w.FailMode != FailClosed && w.FailMode != FailOpen {
+			problems = append(problems, fmt.Sprintf("unknown workload identity fail mode %q", w.FailMode))
+		}
+	}
+	seen := map[string]bool{}
+	for _, g := range c.NodeGroups {
+		switch {
+		case g.Name == "":
+			problems = append(problems, "a node group has no name")
+		case seen[g.Name]:
+			problems = append(problems, fmt.Sprintf("node group %q is listed twice", g.Name))
+		}
+		seen[g.Name] = true
+		for _, taint := range g.Taints {
+			if !validTaint(taint) {
+				problems = append(problems, fmt.Sprintf("node group %q: taint %q is not key=value:Effect", g.Name, taint))
+			}
+		}
+	}
+	if len(problems) == 0 {
+		return nil
+	}
+	return &CapabilitiesError{Problems: problems}
+}
+
+// validTaint reports whether t is "key[=value]:Effect" with a known effect.
+func validTaint(t string) bool {
+	kv, effect, ok := strings.Cut(t, ":")
+	if !ok {
+		return false
+	}
+	key, _, _ := strings.Cut(kv, "=")
+	if key == "" {
+		return false
+	}
+	switch effect {
+	case "NoSchedule", "PreferNoSchedule", "NoExecute":
+		return true
+	}
+	return false
+}
 
 // LoadBalancer is how a cluster serves Services of type LoadBalancer.
 type LoadBalancer string
