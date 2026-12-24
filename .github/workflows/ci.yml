@@ -65,3 +65,8 @@ jobs:
         env:
           CLUSTER_PROVIDERS_REAL_VCLUSTER: "1"
         run: go test -race -count=1 -run '^TestReal' -v ./...
+      - name: Install the add-ons on kind
+        if: needs.changes.outputs.code == 'true'
+        env:
+          CLUSTER_PROVIDERS_REAL_ADDONS: "1"
+        run: go test -race -count=1 -run '^TestReal' -v ./addons/...
