@@ -4,6 +4,9 @@
 package chart_test
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"fmt"
 	"reflect"
 	"strings"
@@ -147,5 +150,36 @@ func TestRenderErrors(t *testing.T) {
 		if _, err := chart.Render(t.Context(), c.fsys, c.rel, nil); err == nil {
 			t.Errorf("%s: no error", name)
 		}
+	}
+}
+
+func TestFromArchiveUnpacksAPackagedChart(t *testing.T) {
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	for name, f := range web() {
+		if err := tw.WriteHeader(&tar.Header{Name: "web/" + name, Mode: 0o644, Size: int64(len(f.Data))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(f.Data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	fsys, err := chart.FromArchive(&buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	objs, err := chart.Render(t.Context(), fsys, chart.Release{Name: "dev", Namespace: "apps"}, nil)
+	if err != nil || len(objs) != 4 {
+		t.Errorf("rendering the unpacked chart: %d objects, %v; want 4", len(objs), err)
+	}
+	if _, err := chart.FromArchive(strings.NewReader("not an archive")); err == nil {
+		t.Error("garbage unpacked")
 	}
 }
