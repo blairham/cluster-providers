@@ -21,7 +21,10 @@ package chaosmesh
 
 import (
 	"context"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path"
@@ -266,6 +269,16 @@ func (m *mesh) all(ctx context.Context, c *apply.Client) ([]*unstructured.Unstru
 			o.SetNamespace(m.opts.Namespace)
 		}
 	}
+	for _, o := range objs {
+		if o.GetKind() == "Deployment" && o.GetName() == controller {
+			a := o.GetAnnotations()
+			if a == nil {
+				a = map[string]string{}
+			}
+			a[valuesAnnotation] = m.valuesHash()
+			o.SetAnnotations(a)
+		}
+	}
 	return append(nsObj, objs...), nil
 }
 
@@ -283,7 +296,7 @@ func (m *mesh) Install(ctx context.Context, s cluster.Session) (*addon.Status, e
 	if err != nil {
 		return nil, err
 	}
-	if st.Installed && st.Ready && st.Version == Version() {
+	if st.Installed && st.Ready && st.Version == Version() && m.current(ctx, c.Kube) {
 		return st, nil
 	}
 	if serr := settle(ctx, c, m.opts); serr != nil {
@@ -549,4 +562,24 @@ func settle(ctx context.Context, c *apply.Client, o Options) error {
 		return fmt.Errorf("chaos-mesh: waiting for namespace %s to be deleted: %w", o.Namespace, err)
 	}
 	return nil
+}
+
+// valuesAnnotation marks the controller with a hash of the values it was
+// rendered from, so a ready install made with other options is re-applied.
+const valuesAnnotation = "cluster-providers/values"
+
+func (m *mesh) valuesHash() string {
+	b, err := json.Marshal(m.values())
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:8])
+}
+
+// current reports whether the controller was rendered from this install's
+// values.
+func (m *mesh) current(ctx context.Context, kube kubernetes.Interface) bool {
+	d, err := kube.AppsV1().Deployments(m.opts.Namespace).Get(ctx, controller, metav1.GetOptions{})
+	return err == nil && d.Annotations[valuesAnnotation] == m.valuesHash()
 }

@@ -157,18 +157,36 @@ func TestStatus(t *testing.T) {
 	}
 }
 
-func TestAReadyInstallIsLeftAlone(t *testing.T) {
-	m := newMesh(t, Options{Owner: "me"})
+// readyAs is a ready install rendered from made's values, and an Install
+// by m against it; it returns whether Install went on to the cluster-wide
+// check that precedes applying, and Install's error.
+func readyAs(t *testing.T, m, made *mesh) (applied bool, err error) {
+	t.Helper()
+	objs := installed(m.labels(), true)
+	d, ok := objs[0].(*appsv1.Deployment)
+	if !ok {
+		t.Fatal("the first object is not the controller")
+	}
+	d.Annotations = map[string]string{valuesAnnotation: made.valuesHash()}
 	dyn := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
 	m.client = func(context.Context, cluster.Session) (*apply.Client, error) {
-		return &apply.Client{Kube: fake.NewClientset(installed(m.labels(), true)...), Dyn: dyn}, nil
+		return &apply.Client{Kube: fake.NewClientset(objs...), Dyn: dyn, Mapper: meta.NewDefaultRESTMapper(nil)}, nil
 	}
-	st, err := m.Install(t.Context(), session.New(engine.Cluster{Name: "c"}, nil, cluster.Capabilities{}))
-	if err != nil || !st.Ready {
-		t.Fatalf("%+v, %v", st, err)
+	_, err = m.Install(t.Context(), session.New(engine.Cluster{Name: "c"}, nil, cluster.Capabilities{}))
+	return len(dyn.Actions()) > 0, err
+}
+
+func TestAReadyInstallIsLeftAlone(t *testing.T) {
+	m := newMesh(t, Options{Owner: "me"})
+	if applied, err := readyAs(t, m, m); err != nil || applied {
+		t.Errorf("a ready install of the same values: %v, re-applied %v", err, applied)
 	}
-	if a := dyn.Actions(); len(a) != 0 {
-		t.Errorf("a ready install was re-applied: %v", a)
+}
+
+func TestChangedOptionsAreReapplied(t *testing.T) {
+	made := newMesh(t, Options{Owner: "me"})
+	if applied, _ := readyAs(t, newMesh(t, Options{Owner: "me", Nodes: []string{"worker"}}), made); !applied {
+		t.Error("a ready install made with other options was left alone")
 	}
 }
 
@@ -317,4 +335,23 @@ func TestNamespacedObjectsGoToTheNamespace(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestTheControllerCarriesTheValuesHash(t *testing.T) {
+	m := newMesh(t, Options{Owner: "me"})
+	mapper := meta.NewDefaultRESTMapper(nil)
+	mapper.Add(schema.GroupVersionKind{Group: "apps", Version: "v1", Kind: "Deployment"}, meta.RESTScopeNamespace)
+	objs, err := m.all(t.Context(), &apply.Client{Kube: fake.NewClientset(), Mapper: mapper})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range objs {
+		if o.GetKind() == "Deployment" && o.GetName() == controller {
+			if o.GetAnnotations()[valuesAnnotation] != m.valuesHash() || m.valuesHash() == "" {
+				t.Errorf("annotations = %v", o.GetAnnotations())
+			}
+			return
+		}
+	}
+	t.Error("no controller")
 }

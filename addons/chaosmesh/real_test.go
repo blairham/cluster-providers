@@ -28,7 +28,7 @@ const realEnv = "CLUSTER_PROVIDERS_REAL_ADDONS"
 
 // TestRealChaosMeshOnKind installs Chaos Mesh on a kind cluster, kills a pod
 // with a PodChaos, uninstalls it, then checks that a daemon that cannot
-// mount its runtime's directory ends Install with the cause.
+// lands on no node ends Install with the cause, not the timeout.
 func TestRealChaosMeshOnKind(t *testing.T) {
 	if os.Getenv(realEnv) == "" {
 		t.Skip("set " + realEnv + "=1 to install the add-on on a real kind cluster")
@@ -94,12 +94,12 @@ func TestRealChaosMeshOnKind(t *testing.T) {
 	}
 
 	broken := chaosmesh.New(
-		chaosmesh.Options{Owner: "conformance", SocketPath: "/etc/hostname/containerd.sock", Timeout: 8 * time.Minute},
+		chaosmesh.Options{Owner: "conformance", Nodes: []string{"absent-node"}, Timeout: 8 * time.Minute},
 	)
 	_, err = broken.Install(ctx, s)
 	var de *chaosmesh.DaemonError
-	if !errors.As(err, &de) {
-		t.Errorf("a daemon without its runtime: %v, want a *DaemonError", err)
+	if !errors.As(err, &de) || de.Reason != "NoNodes" || errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("a daemon on no node: %v, want a *DaemonError with reason NoNodes", err)
 	} else {
 		t.Logf("the cause: %v", de)
 	}
