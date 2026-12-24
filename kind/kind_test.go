@@ -20,15 +20,14 @@ import (
 // fakeBackend stands in for the kind library. Every cluster it knows is
 // served by one fake API server.
 type fakeBackend struct {
-	t          *testing.T
-	srv        *kubetest.Server
-	onCreate   func(name string, c Config, kubeconfigPath string) error
-	gate       chan struct{}
-	lastConfig Config
-	clusters   []string
-	created    []string
-	deleted    []string
-	mu         sync.Mutex
+	t        *testing.T
+	srv      *kubetest.Server
+	onCreate func(name string, c createConfig, kubeconfigPath string) error
+	gate     chan struct{}
+	clusters []string
+	created  []string
+	deleted  []string
+	mu       sync.Mutex
 }
 
 func (f *fakeBackend) List() ([]string, error) {
@@ -41,7 +40,7 @@ func (f *fakeBackend) KubeConfig(name string) ([]byte, error) {
 	return f.srv.Kubeconfig("kind-" + name), nil
 }
 
-func (f *fakeBackend) Create(name string, c Config, kubeconfigPath string) error {
+func (f *fakeBackend) Create(name string, c createConfig, kubeconfigPath string) error {
 	if f.onCreate != nil {
 		if err := f.onCreate(name, c, kubeconfigPath); err != nil {
 			return err
@@ -54,7 +53,6 @@ func (f *fakeBackend) Create(name string, c Config, kubeconfigPath string) error
 	defer f.mu.Unlock()
 	f.clusters = append(f.clusters, name)
 	f.created = append(f.created, name)
-	f.lastConfig = c
 	return nil
 }
 
@@ -120,7 +118,7 @@ func TestLookupOfAMissingClusterIsNotFoundAndCreatesNothing(t *testing.T) {
 
 func TestEnsureRecordsOwnershipBeforeCreating(t *testing.T) {
 	p, b := setup(t)
-	b.onCreate = func(name string, _ Config, kubeconfigPath string) error {
+	b.onCreate = func(name string, _ createConfig, kubeconfigPath string) error {
 		owner, err := p.owner(name)
 		if err != nil || owner != "me" {
 			t.Errorf("at create, the record reads %q, %v; want it written first", owner, err)
@@ -136,9 +134,6 @@ func TestEnsureRecordsOwnershipBeforeCreating(t *testing.T) {
 	}
 	if !info.Created || info.Owner != "me" || info.ID != "uid-kind" {
 		t.Errorf("info = %+v, want created, owned by me, ID uid-kind", info)
-	}
-	if got := b.lastConfig.Labels[cluster.OwnerLabel()]; got != "me" {
-		t.Errorf("nodes labeled %q, want the owner", got)
 	}
 
 	// Again: idempotent, nothing created.

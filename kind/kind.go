@@ -8,8 +8,9 @@
 //
 // Ownership is a record under StateDir, written before a cluster is created,
 // so a creation that fails halfway still leaves a cluster
-// [cluster.Provider.Delete] can remove. Every node also carries
-// [cluster.OwnerLabel], so the mark is visible from inside the cluster. A kind
+// [cluster.Provider.Delete] can remove. Nodes carry no owner label: a kubelet
+// may not give its own node labels under kubernetes.io, and kind applies node
+// labels through the kubelet. A kind
 // cluster with no record from this caller is never deleted, and is adopted
 // only when asked.
 //
@@ -279,12 +280,8 @@ func (p *provider) claim(ctx context.Context, req cluster.Request) (*cluster.Inf
 }
 
 // config is the cluster to create.
-func (p *provider) config() Config {
-	return Config{
-		NodeImage: p.opts.NodeImage,
-		Workers:   p.opts.Workers,
-		Labels:    map[string]string{cluster.OwnerLabel(): p.settings.Owner},
-	}
+func (p *provider) config() createConfig {
+	return createConfig{NodeImage: p.opts.NodeImage, Workers: p.opts.Workers}
 }
 
 // Delete removes the cluster when this caller's record is on it, and the

@@ -9,10 +9,8 @@ import (
 	"sigs.k8s.io/kind/pkg/log"
 )
 
-// Config is the cluster the provider asks the kind library for.
-type Config struct {
-	// Labels go on every node.
-	Labels    map[string]string
+// createConfig is the cluster the provider asks the kind library for.
+type createConfig struct {
 	NodeImage string
 	Workers   int
 }
@@ -26,7 +24,7 @@ type backend interface {
 	KubeConfig(name string) ([]byte, error)
 	// Create makes the cluster and writes its kubeconfig to kubeconfigPath
 	// only.
-	Create(name string, c Config, kubeconfigPath string) error
+	Create(name string, c createConfig, kubeconfigPath string) error
 	// Delete removes the cluster and its entry from kubeconfigPath only.
 	Delete(name, kubeconfigPath string) error
 }
@@ -52,13 +50,13 @@ func (l library) KubeConfig(name string) ([]byte, error) {
 	return []byte(kc), err
 }
 
-func (l library) Create(name string, c Config, kubeconfigPath string) error {
+func (l library) Create(name string, c createConfig, kubeconfigPath string) error {
 	cfg := &v1alpha4.Cluster{
 		TypeMeta: v1alpha4.TypeMeta{Kind: "Cluster", APIVersion: "kind.x-k8s.io/v1alpha4"},
-		Nodes:    []v1alpha4.Node{{Role: v1alpha4.ControlPlaneRole, Labels: c.Labels}},
+		Nodes:    []v1alpha4.Node{{Role: v1alpha4.ControlPlaneRole}},
 	}
 	for range c.Workers {
-		cfg.Nodes = append(cfg.Nodes, v1alpha4.Node{Role: v1alpha4.WorkerRole, Labels: c.Labels})
+		cfg.Nodes = append(cfg.Nodes, v1alpha4.Node{Role: v1alpha4.WorkerRole})
 	}
 	opts := []kindcluster.CreateOption{
 		kindcluster.CreateWithV1Alpha4Config(cfg),
