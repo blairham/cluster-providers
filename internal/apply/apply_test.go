@@ -1,0 +1,79 @@
+// SPDX-FileCopyrightText: 2026 Blair Hamilton
+// SPDX-License-Identifier: Apache-2.0
+
+package apply_test
+
+import (
+	"testing"
+
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+
+	"github.com/blairham/cluster-providers/internal/apply"
+)
+
+func client(t *testing.T, objs ...runtime.Object) *apply.Client {
+	t.Helper()
+	scheme := runtime.NewScheme()
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	mapper := meta.NewDefaultRESTMapper(nil)
+	mapper.Add(schema.GroupVersionKind{Version: "v1", Kind: "ConfigMap"}, meta.RESTScopeNamespace)
+	return &apply.Client{Dyn: dynamicfake.NewSimpleDynamicClient(scheme, objs...), Mapper: mapper}
+}
+
+func cm(name string, labels map[string]string) *corev1.ConfigMap {
+	return &corev1.ConfigMap{
+		TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "ConfigMap"},
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "ns", Labels: labels},
+	}
+}
+
+func TestRemoveTakesOnlyWhatCarriesTheLabels(t *testing.T) {
+	mine := apply.Labels("me", "tool")
+	c := client(t, cm("mine", mine), cm("theirs", apply.Labels("them", "tool")), cm("unlabeled", nil))
+	objs, err := apply.Objects(cm("mine", nil), cm("theirs", nil), cm("unlabeled", nil), cm("missing", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = c.Remove(t.Context(), objs, mine); err != nil {
+		t.Fatal(err)
+	}
+	r := c.Dyn.Resource(schema.GroupVersionResource{Version: "v1", Resource: "configmaps"}).Namespace("ns")
+	if _, err = r.Get(t.Context(), "mine", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Errorf("mine survived: %v", err)
+	}
+	for _, n := range []string{"theirs", "unlabeled"} {
+		if _, err = r.Get(t.Context(), n, metav1.GetOptions{}); err != nil {
+			t.Errorf("%s was removed: %v", n, err)
+		}
+	}
+}
+
+func TestObjectsDropsServerFields(t *testing.T) {
+	objs, err := apply.Objects(cm("x", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := objs[0].Object["status"]; ok {
+		t.Error("status kept")
+	}
+	if objs[0].GetKind() != "ConfigMap" || objs[0].GetNamespace() != "ns" {
+		t.Errorf("object = %v", objs[0].Object)
+	}
+}
+
+func TestCarries(t *testing.T) {
+	if !apply.Carries(map[string]string{"a": "1", "b": "2"}, map[string]string{"a": "1"}) {
+		t.Error("a superset does not carry")
+	}
+	if apply.Carries(map[string]string{"a": "2"}, map[string]string{"a": "1"}) {
+		t.Error("a different value carries")
+	}
+}
