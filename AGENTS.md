@@ -11,8 +11,8 @@ service stand-ins) install on any provider's cluster; a conformance suite every 
 against itself. Module `github.com/blairham/cluster-providers`, Go 1.27. Sessions satisfy
 `github.com/blairham/stack-spec`'s `engine.Session`.
 
-**Pre-release.** `cluster`, `existing`, `kind`, `slot`, `chart`, `vcluster`, `addon`, `addons/prometheus`, `addons/standins` and `addons/chaosmesh` are implemented; the rest of the public API is stubs with doc comments, each implemented
-in its own pull request. A stub returns an error matching `errors.ErrUnsupported`.
+**Pre-release.** Every package in the table below is implemented; the module is `v0` (see Design
+decisions).
 
 ## Quick reference
 

@@ -19,7 +19,8 @@ type Provider interface {
 	// Ensure makes the cluster exist and returns it. It is idempotent: a
 	// cluster this caller owns is returned as it is. A cluster that exists
 	// without the caller's owner mark is a [*NotOwnedError] unless
-	// req.Adopt is set. A provider that cannot create clusters returns a
+	// req.Adopt is set. A provider that cannot create clusters marks none:
+	// it returns a cluster that exists as it is, with an empty Owner, and a
 	// [*UnsupportedError] for a missing one.
 	Ensure(ctx context.Context, req Request) (*Info, error)
 
