@@ -9,4 +9,13 @@
 {
   $schema: "https://docs.renovatebot.com/renovate-schema.json",
   extends: ["github>blairham/.github//renovate/default.json5"],
+  packageRules: [
+    // client-go, api and apimachinery move in lockstep with each other and
+    // with controller-runtime; split, they fail to build.
+    {
+      matchManagers: ["gomod"],
+      matchPackageNames: ["/^k8s\\.io/.*$/", "/^sigs\\.k8s\\.io/.*$/"],
+      groupName: "kubernetes",
+    },
+  ],
 }

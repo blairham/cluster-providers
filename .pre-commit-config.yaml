@@ -32,8 +32,12 @@ repos:
     hooks:
       # Runs the formatters configured in .golangci.yml.
       - id: golangci-lint-fmt
+        args: [./..., ./addons/chaosmesh/..., ./chart/..., ./vcluster/...]
       # `--new-from-rev HEAD`: reports what you just wrote, not the backlog.
       - id: golangci-lint
+        # go.work joins the modules, but `./...` still stops at the root one,
+        # so each is named.
+        args: [./..., ./addons/chaosmesh/..., ./chart/..., ./vcluster/...]
 
       # The same hook, asked the question a CI runner can answer. On a clean
       # checkout `--new-from-rev HEAD` compares the tree with an identical
@@ -47,7 +51,7 @@ repos:
         alias: golangci-lint-new
         name: golangci-lint (issues this change introduces)
         stages: [manual]
-        args: [--new-from-merge-base=origin/main, --fix=false]
+        args: [--new-from-merge-base=origin/main, --fix=false, ./..., ./addons/chaosmesh/..., ./chart/..., ./vcluster/...]
 
   # Go housekeeping.
   - repo: https://github.com/TekWizely/pre-commit-golang
