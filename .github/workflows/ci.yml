@@ -26,3 +26,8 @@ jobs:
   ci:
     name: CI
     uses: blairham/.github/.github/workflows/go-ci.yml@97142d2a0a103d077307ab8e812a818f9a82e2b1 # v0.0.7
+    with:
+      # The repository holds several Go modules (Makefile MODULES); `go build
+      # ./...` at the root reaches only the main one.
+      build-command: make build
+      test-command: make test
