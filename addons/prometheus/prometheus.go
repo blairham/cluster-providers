@@ -133,7 +133,6 @@ func (p *prom) objects() ([]*unstructured.Unstructured, error) {
 	ns := p.opts.Namespace
 	meta := func(n string) metav1.ObjectMeta { return metav1.ObjectMeta{Name: n, Namespace: ns} }
 	return apply.Objects(
-		&corev1.Namespace{TypeMeta: tm("v1", "Namespace"), ObjectMeta: metav1.ObjectMeta{Name: ns}},
 		&corev1.ServiceAccount{TypeMeta: tm("v1", "ServiceAccount"), ObjectMeta: meta(name)},
 		&rbacv1.ClusterRole{
 			TypeMeta:   tm("rbac.authorization.k8s.io/v1", "ClusterRole"),
@@ -229,7 +228,7 @@ func (p *prom) Install(ctx context.Context, s cluster.Session) (*addon.Status, e
 	if err != nil {
 		return nil, err
 	}
-	objs, err := p.objects()
+	objs, err := p.all(ctx, c)
 	if err != nil {
 		return nil, err
 	}
@@ -314,7 +313,7 @@ func (p *prom) Uninstall(ctx context.Context, s cluster.Session) error {
 	if err != nil {
 		return err
 	}
-	objs, err := p.objects()
+	objs, err := p.all(ctx, c)
 	if err != nil {
 		return err
 	}
@@ -332,4 +331,19 @@ func QueryPath(o Options) string {
 		ns = name
 	}
 	return "/api/v1/namespaces/" + ns + "/services/" + name + ":" + strconv.Itoa(port) + "/proxy/api/v1/query"
+}
+
+// all is objects, after the namespace when the add-on makes it: a
+// namespace that exists without this owner's labels is used, never
+// labeled or deleted.
+func (p *prom) all(ctx context.Context, c *apply.Client) ([]*unstructured.Unstructured, error) {
+	nsObj, err := apply.Namespace(ctx, c.Kube, p.opts.Namespace, p.labels())
+	if err != nil {
+		return nil, fmt.Errorf("prometheus: %w", err)
+	}
+	objs, err := p.objects()
+	if err != nil {
+		return nil, err
+	}
+	return append(nsObj, objs...), nil
 }

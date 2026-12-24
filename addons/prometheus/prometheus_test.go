@@ -26,8 +26,12 @@ func TestObjects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if objs[0].GetKind() != "Namespace" || objs[0].GetName() != "prometheus" {
-		t.Errorf("the namespace is not first, so it would not be removed last: %v", objs[0].GetName())
+	withNS, err := p.all(t.Context(), &apply.Client{Kube: fake.NewClientset()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if withNS[0].GetKind() != "Namespace" || withNS[0].GetName() != "prometheus" {
+		t.Errorf("the namespace is not first, so it would not be removed last: %v", withNS[0].GetName())
 	}
 	var all strings.Builder
 	for _, o := range objs {
