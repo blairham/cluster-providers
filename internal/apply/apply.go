@@ -210,3 +210,19 @@ func Namespace(
 		ObjectMeta: metav1.ObjectMeta{Name: name},
 	})
 }
+
+// Settled waits while the namespace is being deleted, so an Install right
+// after an Uninstall does not race the namespace's removal. A missing or
+// live namespace returns at once.
+func Settled(ctx context.Context, kube kubernetes.Interface, name string, interval time.Duration) error {
+	return Poll(ctx, interval, func(ctx context.Context) (bool, error) {
+		ns, err := kube.CoreV1().Namespaces().Get(ctx, name, metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			return true, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		return ns.DeletionTimestamp == nil, nil
+	})
+}

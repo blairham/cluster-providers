@@ -157,6 +157,9 @@ func (a *standins) Install(ctx context.Context, s cluster.Session) (*addon.Statu
 	if err != nil {
 		return nil, err
 	}
+	if serr := settle(ctx, c, a.opts); serr != nil {
+		return nil, serr
+	}
 	nsObj, err := a.namespace(ctx, c.Kube)
 	if err != nil {
 		return nil, err
@@ -499,4 +502,15 @@ func endpoints(ctx context.Context, kube kubernetes.Interface, o Options) ([]End
 		}
 	}
 	return out, nil
+}
+
+// settle waits, within the install's timeout, while the add-on's
+// namespace is still being deleted by an earlier Uninstall.
+func settle(ctx context.Context, c *apply.Client, o Options) error {
+	ctx, cancel := context.WithTimeout(ctx, o.Timeout)
+	defer cancel()
+	if err := apply.Settled(ctx, c.Kube, o.Namespace, 2*time.Second); err != nil {
+		return fmt.Errorf("standins: waiting for namespace %s to be deleted: %w", o.Namespace, err)
+	}
+	return nil
 }

@@ -284,6 +284,9 @@ func (m *mesh) Install(ctx context.Context, s cluster.Session) (*addon.Status, e
 	if st.Installed && st.Ready && st.Version == Version() {
 		return st, nil
 	}
+	if serr := settle(ctx, c, m.opts); serr != nil {
+		return nil, serr
+	}
 	if ferr := m.refuseForeign(ctx, c); ferr != nil {
 		return nil, ferr
 	}
@@ -531,6 +534,17 @@ func (m *mesh) Uninstall(ctx context.Context, s cluster.Session) error {
 	}
 	if err = c.Remove(ctx, objs, m.labels()); err != nil {
 		return fmt.Errorf("chaos-mesh: %w", err)
+	}
+	return nil
+}
+
+// settle waits, within the install's timeout, while the add-on's
+// namespace is still being deleted by an earlier Uninstall.
+func settle(ctx context.Context, c *apply.Client, o Options) error {
+	ctx, cancel := context.WithTimeout(ctx, o.Timeout)
+	defer cancel()
+	if err := apply.Settled(ctx, c.Kube, o.Namespace, 2*time.Second); err != nil {
+		return fmt.Errorf("chaos-mesh: waiting for namespace %s to be deleted: %w", o.Namespace, err)
 	}
 	return nil
 }
