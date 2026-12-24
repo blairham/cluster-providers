@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.0.0 (2026-12-24)
+
+
+### Added
+
+* **chaosmesh:** install a pinned Chaos Mesh from its vendored chart ([#10](https://github.com/blairham/cluster-providers/issues/10)) ([db4e947](https://github.com/blairham/cluster-providers/commit/db4e94724335a6bbd86cf8f3680c55d9b35a8fc9))
+* **chart:** render a vendored chart to objects ([#6](https://github.com/blairham/cluster-providers/issues/6)) ([acc2d25](https://github.com/blairham/cluster-providers/commit/acc2d25f375d379c4dfa566a30b7c19029d67c29))
+* **cluster:** implement the registry, REST config and capability checks ([#2](https://github.com/blairham/cluster-providers/issues/2)) ([cc549d9](https://github.com/blairham/cluster-providers/commit/cc549d9b70fb8e9bf3ec0fbd7a86c1a4faaaf945))
+* **conformance:** run the contract's checks against any provider ([#11](https://github.com/blairham/cluster-providers/issues/11)) ([ffa98d8](https://github.com/blairham/cluster-providers/commit/ffa98d887955b36db0c400ba0800a4755e6f638a))
+* **existing:** choose the context from the options as well as the ref ([#12](https://github.com/blairham/cluster-providers/issues/12)) ([7e2df36](https://github.com/blairham/cluster-providers/commit/7e2df361a3d4658e5790edbc817d107366ab1666))
+* **existing:** implement the provider for a kubeconfig context ([#3](https://github.com/blairham/cluster-providers/issues/3)) ([19478e2](https://github.com/blairham/cluster-providers/commit/19478e291cea95db3b36af445e01cedc14d44efb))
+* **kind:** implement the provider for local kind clusters ([#4](https://github.com/blairham/cluster-providers/issues/4)) ([0b33067](https://github.com/blairham/cluster-providers/commit/0b330674473c716af124090a28c5c69b51820660))
+* **prometheus:** implement the metrics add-on ([#8](https://github.com/blairham/cluster-providers/issues/8)) ([51e60bb](https://github.com/blairham/cluster-providers/commit/51e60bb2f9f41a2d770e31213a4335e3b2f029c5))
+* propose the public API as stubs ([#1](https://github.com/blairham/cluster-providers/issues/1)) ([f11d965](https://github.com/blairham/cluster-providers/commit/f11d9650072bb7654da03d9fa7c09a4ffe906f81))
+* **slot:** implement Lease-per-slot claims ([#5](https://github.com/blairham/cluster-providers/issues/5)) ([9124e7a](https://github.com/blairham/cluster-providers/commit/9124e7af81f3b0189f0fcfa023c135b2c6386b2b))
+* **standins:** run Redis and Kafka stand-ins with optional TLS and auth ([#9](https://github.com/blairham/cluster-providers/issues/9)) ([efbeb1d](https://github.com/blairham/cluster-providers/commit/efbeb1d9763ea4fd1196cb45664d556ebd7aad44))
+* **vcluster:** implement the layered provider and its exposures ([#7](https://github.com/blairham/cluster-providers/issues/7)) ([0c1f731](https://github.com/blairham/cluster-providers/commit/0c1f731e2db3afa3bd79612cfbc2fc52f7ec3729))
+
+## Changelog
+
 All notable changes to cluster-providers are recorded here. A release's notes are its section here.
 release-please writes every section, the first (0.0.0) included, from the Conventional Commit
 titles of the pull requests it carries (see CONTRIBUTING.md); edit a title, not this file.
