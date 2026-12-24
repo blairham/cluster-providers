@@ -31,3 +31,31 @@ jobs:
       # ./...` at the root reaches only the main one.
       build-command: make build
       test-command: make test
+
+  changes:
+    name: Changes
+    uses: blairham/.github/.github/workflows/go-changes.yml@97142d2a0a103d077307ab8e812a818f9a82e2b1 # v0.0.7
+
+  # Real clusters, on pull requests kind only. The runner's docker is the
+  # runtime; the kind library needs no kind binary.
+  kind:
+    name: Real kind cluster
+    needs: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.changes.outputs.code == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: needs.changes.outputs.code == 'true'
+        with:
+          go-version-file: go.mod
+          check-latest: true
+          cache: true
+      - name: Create, open and delete a kind cluster
+        if: needs.changes.outputs.code == 'true'
+        env:
+          CLUSTER_PROVIDERS_REAL_KIND: "1"
+        run: go test -race -count=1 -run '^TestReal' -v ./...

@@ -11,7 +11,7 @@ service stand-ins) install on any provider's cluster; a conformance suite every 
 against itself. Module `github.com/blairham/cluster-providers`, Go 1.27. Sessions satisfy
 `github.com/blairham/stack-spec`'s `engine.Session`.
 
-**Pre-release.** `cluster` and `existing` are implemented; the rest of the public API is stubs with doc comments, each implemented
+**Pre-release.** `cluster`, `existing` and `kind` are implemented; the rest of the public API is stubs with doc comments, each implemented
 in its own pull request. A stub returns an error matching `errors.ErrUnsupported`.
 
 ## Quick reference
@@ -58,9 +58,10 @@ must name a release that has what it uses before the sub-module is released.
   carries it. The current kube context is never changed.
 - **Typed errors and typed capabilities**, never parsed stderr and never CLI advice.
 - **TLS is always verified.** Skip-verify is never a fallback.
-- **`kind` has two documented departures**, forced by the kind library: its container-runtime
-  commands inherit the embedding program's environment (the library runs them through a
-  package-level runner that cannot be given one without changing it for everyone), and its create
+- **`kind` has two documented departures**, forced by the kind library: it uses the embedding
+  program's environment (its container-runtime commands inherit it through a package-level runner
+  that cannot be given one without changing it for everyone, and it reads its own
+  `KIND_EXPERIMENTAL_*_NETWORK` and proxy variables; kubeconfig paths are always explicit), and its create
   cannot be interrupted midway (a canceled `Ensure` returns at once; the half-made cluster is
   already marked as owned, so `Delete` removes it). Both are in the package documentation.
 - **A kubeconfig's credential plugin is the other exception.** `cluster.RESTConfig` accepts a
