@@ -73,7 +73,9 @@ type Options struct {
 	// Namespace holds Chaos Mesh. Empty means "chaos-mesh".
 	Namespace string
 	// SocketPath is the container runtime's socket on the nodes. Empty
-	// means containerd's own, "/run/containerd/containerd.sock".
+	// means containerd's own, "/run/containerd/containerd.sock". The daemon
+	// mounts its directory and connects only when it injects a fault, so a
+	// path with no socket in it is found then, not by Install.
 	SocketPath string
 	// Nodes limits the chaos daemon to these nodes. Empty means every
 	// node.
