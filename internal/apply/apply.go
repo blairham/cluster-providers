@@ -13,6 +13,7 @@ import (
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -185,4 +186,27 @@ func Poll(ctx context.Context, interval time.Duration, done func(context.Context
 		case <-t.C:
 		}
 	}
+}
+
+// Namespace returns the Namespace object for an add-on to apply and later
+// remove, or nil when the namespace exists without labels: then the add-on
+// uses it, and never labels or deletes it.
+func Namespace(
+	ctx context.Context,
+	kube kubernetes.Interface,
+	name string,
+	labels map[string]string,
+) ([]*unstructured.Unstructured, error) {
+	ns, err := kube.CoreV1().Namespaces().Get(ctx, name, metav1.GetOptions{})
+	switch {
+	case apierrors.IsNotFound(err):
+	case err != nil:
+		return nil, err
+	case !Carries(ns.Labels, labels):
+		return nil, nil
+	}
+	return Objects(&corev1.Namespace{
+		TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "Namespace"},
+		ObjectMeta: metav1.ObjectMeta{Name: name},
+	})
 }

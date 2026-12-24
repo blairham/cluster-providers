@@ -13,6 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
+	k8sfake "k8s.io/client-go/kubernetes/fake"
 
 	"github.com/blairham/cluster-providers/internal/apply"
 )
@@ -75,5 +76,19 @@ func TestCarries(t *testing.T) {
 	}
 	if apply.Carries(map[string]string{"a": "2"}, map[string]string{"a": "1"}) {
 		t.Error("a different value carries")
+	}
+}
+
+func TestNamespaceIsTakenOnlyWhenOwnedOrMissing(t *testing.T) {
+	labels := apply.Labels("me", "web")
+	ns := func(name string, l map[string]string) *corev1.Namespace {
+		return &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: l}}
+	}
+	kube := k8sfake.NewClientset(ns("theirs", nil), ns("mine", labels))
+	for name, want := range map[string]int{"theirs": 0, "mine": 1, "missing": 1} {
+		objs, err := apply.Namespace(t.Context(), kube, name, labels)
+		if err != nil || len(objs) != want {
+			t.Errorf("%s: %d objects, %v; want %d", name, len(objs), err, want)
+		}
 	}
 }
