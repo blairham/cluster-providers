@@ -11,7 +11,7 @@ service stand-ins) install on any provider's cluster; a conformance suite every 
 against itself. Module `github.com/blairham/cluster-providers`, Go 1.27. Sessions satisfy
 `github.com/blairham/stack-spec`'s `engine.Session`.
 
-**Pre-release.** The public API is in place as stubs with doc comments; each part is implemented
+**Pre-release.** `cluster` is implemented; the rest of the public API is stubs with doc comments, each implemented
 in its own pull request. A stub returns an error matching `errors.ErrUnsupported`.
 
 ## Quick reference
@@ -62,8 +62,11 @@ must name a release that has what it uses before the sub-module is released.
   commands inherit the embedding program's environment (the library runs them through a
   package-level runner that cannot be given one without changing it for everyone), and its create
   cannot be interrupted midway (a canceled `Ensure` returns at once; the half-made cluster is
-  already marked as owned, so `Delete` removes it). Both are in the package documentation. No
-  other package may depart from the rules.
+  already marked as owned, so `Delete` removes it). Both are in the package documentation.
+- **A kubeconfig's credential plugin is the other exception.** `cluster.RESTConfig` accepts a
+  kubeconfig whose user runs an exec credential plugin, and client-go runs it with the embedding
+  program's environment plus the entry's own env. Refusing such kubeconfigs would make `existing`
+  unusable with most hosted clusters. No other package may depart from the rules.
 - **Add-ons are cloud-neutral.** The service stand-ins are plain Redis and Kafka at stable
   in-cluster names; mapping them to a cloud's names belongs to a cloud-specific add-on bundle that
   builds on them, not here.

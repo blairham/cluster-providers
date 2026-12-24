@@ -24,15 +24,15 @@ type NoGrants struct {
 
 // Grant returns a [*UnsupportedError].
 func (n NoGrants) Grant(context.Context, Ref, Grant) error {
-	return unimplemented("NoGrants.Grant")
+	return &UnsupportedError{Provider: n.Provider, Op: "granting a workload identity"}
 }
 
 // Revoke returns a [*UnsupportedError].
 func (n NoGrants) Revoke(context.Context, Ref, Grant) error {
-	return unimplemented("NoGrants.Revoke")
+	return &UnsupportedError{Provider: n.Provider, Op: "revoking a workload identity"}
 }
 
 // Grants returns a [*UnsupportedError].
 func (n NoGrants) Grants(context.Context, Ref) ([]Grant, error) {
-	return nil, unimplemented("NoGrants.Grants")
+	return nil, &UnsupportedError{Provider: n.Provider, Op: "listing workload identities"}
 }
