@@ -319,3 +319,28 @@ func TestOptionsAreChecked(t *testing.T) {
 		t.Errorf("no owner: %v, want ErrNoOwner", err)
 	}
 }
+
+func TestTheContextOptionIsUsedWhenTheRefNamesNone(t *testing.T) {
+	path, _ := fixture(t)
+	reg := cluster.NewRegistry()
+	if err := reg.Register(existing.Driver()); err != nil {
+		t.Fatal(err)
+	}
+	p, err := reg.Open(
+		t.Context(),
+		existing.Name(),
+		&existing.Options{Kubeconfig: path, Context: "nope"},
+		cluster.Settings{Owner: "test"},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var nf *cluster.NotFoundError
+	if _, err = p.Lookup(t.Context(), cluster.Ref{}); !errors.As(err, &nf) || nf.Ref.Name != "nope" {
+		t.Errorf("an empty ref: %v, want the option's context, nope, not found", err)
+	}
+	info, err := p.Lookup(t.Context(), cluster.Ref{Name: "dev"})
+	if err != nil || info.Ref.Name != "dev" {
+		t.Errorf("a ref that names a context: %+v, %v; want dev, over the option", info, err)
+	}
+}
