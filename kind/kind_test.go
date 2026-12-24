@@ -1,0 +1,265 @@
+// SPDX-FileCopyrightText: 2026 Blair Hamilton
+// SPDX-License-Identifier: Apache-2.0
+
+package kind
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/blairham/cluster-providers/cluster"
+	"github.com/blairham/cluster-providers/internal/kubetest"
+)
+
+// fakeBackend stands in for the kind library. Every cluster it knows is
+// served by one fake API server.
+type fakeBackend struct {
+	t          *testing.T
+	srv        *kubetest.Server
+	onCreate   func(name string, c Config, kubeconfigPath string) error
+	gate       chan struct{}
+	lastConfig Config
+	clusters   []string
+	created    []string
+	deleted    []string
+	mu         sync.Mutex
+}
+
+func (f *fakeBackend) List() ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.clusters), nil
+}
+
+func (f *fakeBackend) KubeConfig(name string) ([]byte, error) {
+	return f.srv.Kubeconfig("kind-" + name), nil
+}
+
+func (f *fakeBackend) Create(name string, c Config, kubeconfigPath string) error {
+	if f.onCreate != nil {
+		if err := f.onCreate(name, c, kubeconfigPath); err != nil {
+			return err
+		}
+	}
+	if f.gate != nil {
+		<-f.gate
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.clusters = append(f.clusters, name)
+	f.created = append(f.created, name)
+	f.lastConfig = c
+	return nil
+}
+
+func (f *fakeBackend) Delete(name, _ string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.clusters = slices.DeleteFunc(f.clusters, func(n string) bool { return n == name })
+	f.deleted = append(f.deleted, name)
+	return nil
+}
+
+func setup(t *testing.T, existing ...string) (*provider, *fakeBackend) {
+	t.Helper()
+	stray := t.TempDir()
+	t.Setenv("HOME", stray)
+	t.Setenv("KUBECONFIG", filepath.Join(stray, "config"))
+	b := &fakeBackend{t: t, srv: kubetest.Start(t, kubetest.DefaultRoutes("uid-kind")), clusters: existing}
+	p := newProvider(Options{}, cluster.Settings{Owner: "me", StateDir: t.TempDir()}, b)
+	return p, b
+}
+
+func TestNewChecksOptionsAndSettings(t *testing.T) {
+	dir := t.TempDir()
+	cases := []struct {
+		o Options
+		s cluster.Settings
+	}{
+		{Options{Runtime: "lxc"}, cluster.Settings{Owner: "me", StateDir: dir}},
+		{Options{Workers: -1}, cluster.Settings{Owner: "me", StateDir: dir}},
+		{Options{}, cluster.Settings{Owner: "me"}},
+		{Options{}, cluster.Settings{Owner: "me", StateDir: "relative"}},
+	}
+	for _, c := range cases {
+		var bad *cluster.OptionsError
+		if _, err := New(c.o, c.s); !errors.As(err, &bad) {
+			t.Errorf("New(%+v, %+v) = %v, want an *OptionsError", c.o, c.s, err)
+		}
+	}
+	if _, err := New(Options{}, cluster.Settings{StateDir: dir}); !errors.Is(err, cluster.ErrNoOwner) {
+		t.Errorf("no owner: %v, want ErrNoOwner", err)
+	}
+	if _, err := New(
+		Options{Runtime: RuntimePodman, Workers: 2},
+		cluster.Settings{Owner: "me", StateDir: dir},
+	); err != nil {
+		t.Errorf("good options: %v", err)
+	}
+}
+
+func TestLookupOfAMissingClusterIsNotFoundAndCreatesNothing(t *testing.T) {
+	p, b := setup(t)
+	_, err := p.Lookup(t.Context(), cluster.Ref{Name: "dev"})
+	if !errors.Is(err, cluster.ErrNotFound) {
+		t.Errorf("got %v, want ErrNotFound", err)
+	}
+	if len(b.created) != 0 {
+		t.Error("Lookup created a cluster")
+	}
+	if _, err := os.Stat(p.dir("dev")); !errors.Is(err, os.ErrNotExist) {
+		t.Error("Lookup wrote a record")
+	}
+}
+
+func TestEnsureRecordsOwnershipBeforeCreating(t *testing.T) {
+	p, b := setup(t)
+	b.onCreate = func(name string, _ Config, kubeconfigPath string) error {
+		owner, err := p.owner(name)
+		if err != nil || owner != "me" {
+			t.Errorf("at create, the record reads %q, %v; want it written first", owner, err)
+		}
+		if filepath.Dir(kubeconfigPath) != p.dir(name) {
+			t.Errorf("kubeconfig goes to %q, not under the state directory", kubeconfigPath)
+		}
+		return nil
+	}
+	info, err := p.Ensure(t.Context(), cluster.Request{Ref: cluster.Ref{Name: "dev"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.Created || info.Owner != "me" || info.ID != "uid-kind" {
+		t.Errorf("info = %+v, want created, owned by me, ID uid-kind", info)
+	}
+	if got := b.lastConfig.Labels[cluster.OwnerLabel()]; got != "me" {
+		t.Errorf("nodes labeled %q, want the owner", got)
+	}
+
+	// Again: idempotent, nothing created.
+	info, err = p.Ensure(t.Context(), cluster.Request{Ref: cluster.Ref{Name: "dev"}})
+	if err != nil || info.Created {
+		t.Errorf("second Ensure = %+v, %v; want the same cluster, not created", info, err)
+	}
+	if len(b.created) != 1 {
+		t.Errorf("created %d times, want once", len(b.created))
+	}
+}
+
+func TestEnsureRefusesAnUnownedClusterUnlessAdopting(t *testing.T) {
+	p, b := setup(t, "theirs")
+	var no *cluster.NotOwnedError
+	if _, err := p.Ensure(t.Context(), cluster.Request{Ref: cluster.Ref{Name: "theirs"}}); !errors.As(err, &no) {
+		t.Fatalf("got %v, want a *NotOwnedError", err)
+	}
+	if owner, _ := p.owner("theirs"); owner != "" {
+		t.Error("a refused Ensure marked the cluster")
+	}
+	info, err := p.Ensure(t.Context(), cluster.Request{Ref: cluster.Ref{Name: "theirs"}, Adopt: true})
+	if err != nil || info.Owner != "me" || info.Created {
+		t.Errorf("adopting = %+v, %v; want owned by me, not created", info, err)
+	}
+	if len(b.created) != 0 {
+		t.Error("adopting created a cluster")
+	}
+}
+
+func TestDeleteRemovesOnlyWhatItOwns(t *testing.T) {
+	p, b := setup(t, "theirs")
+	if _, err := p.Ensure(t.Context(), cluster.Request{Ref: cluster.Ref{Name: "mine"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Delete(t.Context(), cluster.Ref{Name: "theirs"}); !errors.Is(err, cluster.ErrNotOwned) {
+		t.Errorf("Delete(theirs) = %v, want ErrNotOwned", err)
+	}
+	if err := p.Delete(t.Context(), cluster.Ref{Name: "mine"}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(b.deleted, []string{"mine"}) {
+		t.Errorf("deleted %v, want only mine", b.deleted)
+	}
+	if _, err := os.Stat(p.dir("mine")); !errors.Is(err, os.ErrNotExist) {
+		t.Error("the record outlived the cluster")
+	}
+	if err := p.Delete(t.Context(), cluster.Ref{Name: "mine"}); err != nil {
+		t.Errorf("deleting a missing cluster: %v, want nil", err)
+	}
+}
+
+func TestACanceledCreateIsStillOwnedAndDeletable(t *testing.T) {
+	p, b := setup(t)
+	b.gate = make(chan struct{})
+	ctx, cancel := context.WithCancel(t.Context())
+	errc := make(chan error, 1)
+	go func() {
+		_, err := p.Ensure(ctx, cluster.Request{Ref: cluster.Ref{Name: "dev"}})
+		errc <- err
+	}()
+	// Wait for the record, which comes before create starts.
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		if owner, _ := p.owner("dev"); owner == "me" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the record never appeared")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	if err := <-errc; !errors.Is(err, context.Canceled) {
+		t.Fatalf("Ensure = %v, want context.Canceled at once", err)
+	}
+	close(b.gate) // the library finishes on its own
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		if names, _ := b.List(); slices.Contains(names, "dev") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the create never finished")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if err := p.Delete(t.Context(), cluster.Ref{Name: "dev"}); err != nil {
+		t.Errorf("deleting the half-made cluster: %v", err)
+	}
+}
+
+func TestNamesAreChecked(t *testing.T) {
+	p, _ := setup(t)
+	for _, n := range []string{"", "a/b", ".."} {
+		var bad *cluster.OptionsError
+		if _, err := p.Ensure(t.Context(), cluster.Request{Ref: cluster.Ref{Name: n}}); !errors.As(err, &bad) {
+			t.Errorf("Ensure(%q) = %v, want an *OptionsError", n, err)
+		}
+	}
+}
+
+func TestOpenAndDescribe(t *testing.T) {
+	p, _ := setup(t)
+	if _, err := p.Ensure(t.Context(), cluster.Request{Ref: cluster.Ref{Name: "dev"}}); err != nil {
+		t.Fatal(err)
+	}
+	sess, err := p.Open(t.Context(), cluster.Ref{Name: "dev"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sess.Close() }()
+	if c := sess.Cluster(); c.Provider != "kind" || c.Name != "dev" || c.ID != "uid-kind" {
+		t.Errorf("Cluster() = %+v", c)
+	}
+	if _, rerr := cluster.RESTConfig(t.Context(), sess); rerr != nil {
+		t.Errorf("the session's kubeconfig: %v", rerr)
+	}
+	d, err := p.Describe(t.Context(), cluster.Ref{Name: "dev"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Version != "v1.33.0" || len(d.Nodes) != 2 || d.Details[0].Value != "docker" {
+		t.Errorf("description = %+v", d)
+	}
+}

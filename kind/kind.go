@@ -3,21 +3,29 @@
 
 // Package kind is the provider for local clusters made with kind, through
 // the kind Go library with explicit options: the container runtime is named,
-// never detected from the environment, and the kubeconfig is written only
-// under [cluster.Settings.StateDir], never merged into the caller's.
+// never detected from the environment, and a cluster's kubeconfig is written
+// only under [cluster.Settings.StateDir], never merged into the caller's.
 //
-// Ownership is recorded before a cluster is created, so a creation that
-// fails halfway still leaves a cluster [cluster.Provider.Delete] can remove.
+// Ownership is a record under StateDir, written before a cluster is created,
+// so a creation that fails halfway still leaves a cluster
+// [cluster.Provider.Delete] can remove. Every node also carries
+// [cluster.OwnerLabel], so the mark is visible from inside the cluster. A kind
+// cluster with no record from this caller is never deleted, and is adopted
+// only when asked.
 //
 // Two departures from this module's rules, both forced by the kind library
 // and confined to this package:
 //
-//   - The container runtime's commands inherit the environment of the
-//     program that embeds this package. The kind library runs them through
-//     a package-level command runner with no environment setting, and
-//     replacing that runner would change it for every user of the library
-//     in the program. [cluster.Settings.Env] is therefore not applied to
-//     them; this is how DOCKER_HOST and the like reach the runtime.
+//   - The kind library uses the environment of the program that embeds
+//     this package. Its container-runtime commands inherit it (they run
+//     through a package-level command runner with no environment setting,
+//     and replacing that runner would change it for every user of the
+//     library in the program), and it reads a few variables itself: its
+//     KIND_EXPERIMENTAL_*_NETWORK overrides and the proxy variables it
+//     passes to nodes. [cluster.Settings.Env] is therefore not applied;
+//     this is how DOCKER_HOST and the like reach the runtime. Kubeconfig
+//     paths are always given explicitly, so the library never reads
+//     $KUBECONFIG or the home directory.
 //   - Creating a cluster cannot be interrupted midway, because the kind
 //     library's create takes no context. A canceled context makes Ensure
 //     return at once with the context's error; the cluster it was making is
@@ -28,12 +36,27 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/blairham/stack-spec/engine"
 
 	"github.com/blairham/cluster-providers/cluster"
+	"github.com/blairham/cluster-providers/internal/kube"
+	"github.com/blairham/cluster-providers/internal/session"
 )
 
 // Name returns the provider's registered name: "kind".
 func Name() string { return "kind" }
+
+// The container runtimes.
+const (
+	RuntimeDocker = "docker"
+	RuntimePodman = "podman"
+)
 
 // Options configure the clusters the provider makes.
 type Options struct {
@@ -45,12 +68,10 @@ type Options struct {
 	Runtime string `yaml:"runtime" long:"runtime" value-name:"NAME" description:"container runtime: docker or podman"`
 	// Workers is how many worker nodes beside the control plane.
 	Workers int `yaml:"workers" long:"workers" value-name:"N" description:"worker nodes beside the control plane"`
-	// Registry runs a local registry beside the cluster and reports it in
-	// the cluster's capabilities.
-	Registry bool `yaml:"registry" long:"registry" description:"run a local image registry beside the cluster"`
-	// Ingress installs an ingress controller and reports its class.
-	Ingress bool `yaml:"ingress" long:"ingress" description:"install an ingress controller"`
 }
+
+// readyTimeout bounds how long create waits for the control plane.
+const readyTimeout = 5 * time.Minute
 
 // Driver returns the driver that registers the provider.
 func Driver() cluster.Driver { return driver{} }
@@ -60,6 +81,276 @@ type driver struct{}
 func (driver) Name() string { return Name() }
 func (driver) Options() any { return &Options{} }
 
-func (driver) Open(context.Context, any, cluster.Settings) (cluster.Provider, error) {
-	return nil, fmt.Errorf("kind: %w", errors.ErrUnsupported)
+func (driver) Open(_ context.Context, options any, s cluster.Settings) (cluster.Provider, error) {
+	o, ok := options.(*Options)
+	if !ok || o == nil {
+		return nil, &cluster.OptionsError{
+			Provider: Name(),
+			Problems: []string{fmt.Sprintf("options are %T, want *kind.Options", options)},
+		}
+	}
+	return New(*o, s)
+}
+
+// New returns the provider. Settings need an owner and a StateDir, which
+// must be an absolute path.
+func New(o Options, s cluster.Settings) (cluster.Provider, error) {
+	if err := s.Validate(); err != nil {
+		return nil, err
+	}
+	var problems []string
+	switch o.Runtime {
+	case "", RuntimeDocker, RuntimePodman:
+	default:
+		problems = append(problems, fmt.Sprintf("runtime: %q is not docker or podman", o.Runtime))
+	}
+	if o.Workers < 0 {
+		problems = append(problems, fmt.Sprintf("workers: %d is negative", o.Workers))
+	}
+	switch {
+	case s.StateDir == "":
+		problems = append(problems, "the kind provider needs a state directory for ownership records and kubeconfigs")
+	case !filepath.IsAbs(s.StateDir):
+		problems = append(problems, fmt.Sprintf("state directory %q is not an absolute path", s.StateDir))
+	}
+	if problems != nil {
+		return nil, &cluster.OptionsError{Provider: Name(), Problems: problems}
+	}
+	return newProvider(o, s, libraryBackend(o.Runtime)), nil
+}
+
+func newProvider(o Options, s cluster.Settings, b backend) *provider {
+	return &provider{NoGrants: cluster.NoGrants{Provider: Name()}, opts: o, settings: s, b: b}
+}
+
+type provider struct {
+	b backend
+	cluster.NoGrants
+	settings cluster.Settings
+	opts     Options
+}
+
+func (*provider) Name() string { return Name() }
+
+// dir is where the cluster's record and kubeconfig live.
+func (p *provider) dir(name string) string {
+	return filepath.Join(p.settings.StateDir, "kind", name)
+}
+
+func (p *provider) ownerFile(name string) string { return filepath.Join(p.dir(name), "owner") }
+
+// owner reads the cluster's ownership record; empty when there is none.
+func (p *provider) owner(name string) (string, error) {
+	b, err := os.ReadFile(p.ownerFile(name))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("kind: reading the ownership record of %q: %w", name, err)
+	}
+	return strings.TrimSpace(string(b)), nil
+}
+
+func (p *provider) mark(name string) error {
+	if err := os.MkdirAll(p.dir(name), 0o700); err != nil {
+		return fmt.Errorf("kind: recording ownership of %q: %w", name, err)
+	}
+	if err := os.WriteFile(p.ownerFile(name), []byte(p.settings.Owner+"\n"), 0o600); err != nil {
+		return fmt.Errorf("kind: recording ownership of %q: %w", name, err)
+	}
+	return nil
+}
+
+func checkName(ref cluster.Ref) error {
+	if ref.Name == "" {
+		return &cluster.OptionsError{Provider: Name(), Problems: []string{"a kind cluster needs a name"}}
+	}
+	if strings.ContainsAny(ref.Name, `/\`) || ref.Name == "." || ref.Name == ".." {
+		return &cluster.OptionsError{
+			Provider: Name(),
+			Problems: []string{fmt.Sprintf("%q is not a valid kind cluster name", ref.Name)},
+		}
+	}
+	return nil
+}
+
+func (p *provider) exists(name string) (bool, error) {
+	names, err := p.b.List()
+	if err != nil {
+		return false, fmt.Errorf("kind: listing clusters: %w", err)
+	}
+	return slices.Contains(names, name), nil
+}
+
+// connect reads a running cluster through its external kubeconfig.
+func (p *provider) connect(ctx context.Context, ref cluster.Ref) (*cluster.Info, []byte, error) {
+	if err := checkName(ref); err != nil {
+		return nil, nil, err
+	}
+	ok, err := p.exists(ref.Name)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !ok {
+		return nil, nil, &cluster.NotFoundError{Provider: Name(), Ref: ref}
+	}
+	owner, err := p.owner(ref.Name)
+	if err != nil {
+		return nil, nil, err
+	}
+	kc, err := p.b.KubeConfig(ref.Name)
+	if err != nil {
+		return nil, nil, fmt.Errorf("kind: the kubeconfig of %q: %w", ref.Name, err)
+	}
+	c, _, err := kube.Client(kc, Name())
+	if err != nil {
+		return nil, nil, err
+	}
+	id, err := kube.ID(ctx, c)
+	if err != nil {
+		return nil, nil, fmt.Errorf("kind: cluster %q: %w", ref.Name, err)
+	}
+	caps, err := kube.Discover(ctx, c)
+	if err != nil {
+		return nil, nil, fmt.Errorf("kind: cluster %q: %w", ref.Name, err)
+	}
+	return &cluster.Info{Ref: ref, Provider: Name(), ID: id, Owner: owner, Capabilities: caps}, kc, nil
+}
+
+// Lookup reports a running kind cluster. It changes nothing.
+func (p *provider) Lookup(ctx context.Context, ref cluster.Ref) (*cluster.Info, error) {
+	info, _, err := p.connect(ctx, ref)
+	return info, err
+}
+
+// Ensure creates the cluster, or returns it when this caller owns it. A
+// cluster with no record from this caller is refused unless req.Adopt.
+func (p *provider) Ensure(ctx context.Context, req cluster.Request) (*cluster.Info, error) {
+	if err := checkName(req.Ref); err != nil {
+		return nil, err
+	}
+	name := req.Ref.Name
+	ok, err := p.exists(name)
+	if err != nil {
+		return nil, err
+	}
+	if ok {
+		return p.claim(ctx, req)
+	}
+
+	// The record comes first, so a half-made cluster is still ours.
+	if merr := p.mark(name); merr != nil {
+		return nil, merr
+	}
+	done := make(chan error, 1)
+	go func() { done <- p.b.Create(name, p.config(), filepath.Join(p.dir(name), "kubeconfig")) }()
+	select {
+	case <-ctx.Done():
+		return nil, fmt.Errorf("kind: creating %q: %w", name, ctx.Err())
+	case err = <-done:
+	}
+	if err != nil {
+		return nil, fmt.Errorf("kind: creating %q: %w", name, err)
+	}
+	info, err := p.Lookup(ctx, req.Ref)
+	if err != nil {
+		return nil, err
+	}
+	info.Created = true
+	return info, nil
+}
+
+// claim returns a running cluster this caller owns, or adopts one it does
+// not when req.Adopt.
+func (p *provider) claim(ctx context.Context, req cluster.Request) (*cluster.Info, error) {
+	owner, err := p.owner(req.Ref.Name)
+	if err != nil {
+		return nil, err
+	}
+	if owner != p.settings.Owner {
+		if !req.Adopt {
+			return nil, &cluster.NotOwnedError{Provider: Name(), Ref: req.Ref, Owner: owner}
+		}
+		if err := p.mark(req.Ref.Name); err != nil {
+			return nil, err
+		}
+	}
+	return p.Lookup(ctx, req.Ref)
+}
+
+// config is the cluster to create.
+func (p *provider) config() Config {
+	return Config{
+		NodeImage: p.opts.NodeImage,
+		Workers:   p.opts.Workers,
+		Labels:    map[string]string{cluster.OwnerLabel(): p.settings.Owner},
+	}
+}
+
+// Delete removes the cluster when this caller's record is on it, and the
+// record with it. A missing cluster is not an error, and its leftover
+// record is removed.
+func (p *provider) Delete(_ context.Context, ref cluster.Ref) error {
+	if err := checkName(ref); err != nil {
+		return err
+	}
+	owner, err := p.owner(ref.Name)
+	if err != nil {
+		return err
+	}
+	ok, err := p.exists(ref.Name)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		if owner == p.settings.Owner {
+			return p.forget(ref.Name)
+		}
+		return nil
+	}
+	if owner != p.settings.Owner {
+		return &cluster.NotOwnedError{Provider: Name(), Ref: ref, Owner: owner}
+	}
+	if err := p.b.Delete(ref.Name, filepath.Join(p.dir(ref.Name), "kubeconfig")); err != nil {
+		return fmt.Errorf("kind: deleting %q: %w", ref.Name, err)
+	}
+	return p.forget(ref.Name)
+}
+
+func (p *provider) forget(name string) error {
+	if err := os.RemoveAll(p.dir(name)); err != nil {
+		return fmt.Errorf("kind: removing the record of %q: %w", name, err)
+	}
+	return nil
+}
+
+// Open connects to a running cluster.
+func (p *provider) Open(ctx context.Context, ref cluster.Ref) (cluster.Session, error) {
+	info, kc, err := p.connect(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	return session.New(engine.Cluster{Provider: Name(), Name: ref.Name, ID: info.ID}, kc, info.Capabilities), nil
+}
+
+// Describe adds the server, version, nodes and runtime.
+func (p *provider) Describe(ctx context.Context, ref cluster.Ref) (*cluster.Description, error) {
+	info, kc, err := p.connect(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	c, cfg, err := kube.Client(kc, Name())
+	if err != nil {
+		return nil, err
+	}
+	d := &cluster.Description{Info: *info}
+	if err := kube.Describe(ctx, c, cfg, d); err != nil {
+		return nil, fmt.Errorf("kind: cluster %q: %w", ref.Name, err)
+	}
+	runtime := p.opts.Runtime
+	if runtime == "" {
+		runtime = RuntimeDocker
+	}
+	d.Details = []cluster.Detail{{Name: "runtime", Value: runtime}}
+	return d, nil
 }
