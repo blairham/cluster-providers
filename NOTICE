@@ -8,3 +8,7 @@ http://www.apache.org/licenses/LICENSE-2.0
 vcluster/charts/vcluster-0.38.1.tgz is the vcluster Helm chart, version 0.38.1,
 as its chart repository publishes it, unmodified. Copyright vCluster Labs, Inc.,
 licensed under the Apache License, Version 2.0.
+
+addons/chaosmesh/charts/chaos-mesh-2.8.10.tgz is the Chaos Mesh Helm chart, version
+2.8.10, as its chart repository publishes it, unmodified. Copyright The Chaos Mesh
+Authors, licensed under the Apache License, Version 2.0.

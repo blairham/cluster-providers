@@ -4,7 +4,10 @@
 package apply_test
 
 import (
+	"context"
+	"errors"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -90,5 +93,32 @@ func TestNamespaceIsTakenOnlyWhenOwnedOrMissing(t *testing.T) {
 		if err != nil || len(objs) != want {
 			t.Errorf("%s: %d objects, %v; want %d", name, len(objs), err, want)
 		}
+	}
+}
+
+func TestSettledWaitsForATerminatingNamespace(t *testing.T) {
+	gone := metav1.Now()
+	kube := k8sfake.NewClientset(
+		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "live"}},
+		&corev1.Namespace{
+			ObjectMeta: metav1.ObjectMeta{Name: "leaving", DeletionTimestamp: &gone, Finalizers: []string{"kubernetes"}},
+		},
+	)
+	for _, name := range []string{"live", "missing"} {
+		if err := apply.Settled(t.Context(), kube, name, time.Millisecond); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	if err := apply.Settled(ctx, kube, "leaving", time.Millisecond); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("a terminating namespace: %v, want the wait to run out", err)
+	}
+	go func() {
+		time.Sleep(20 * time.Millisecond)
+		_ = kube.CoreV1().Namespaces().Delete(context.Background(), "leaving", metav1.DeleteOptions{})
+	}()
+	if err := apply.Settled(t.Context(), kube, "leaving", time.Millisecond); err != nil {
+		t.Errorf("once it is gone: %v", err)
 	}
 }

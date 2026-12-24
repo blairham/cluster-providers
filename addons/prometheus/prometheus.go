@@ -232,6 +232,9 @@ func (p *prom) Install(ctx context.Context, s cluster.Session) (*addon.Status, e
 	if err != nil {
 		return nil, err
 	}
+	if serr := settle(ctx, c, p.opts); serr != nil {
+		return nil, serr
+	}
 	if ferr := p.refuseForeign(ctx, c); ferr != nil {
 		return nil, ferr
 	}
@@ -346,4 +349,15 @@ func (p *prom) all(ctx context.Context, c *apply.Client) ([]*unstructured.Unstru
 		return nil, err
 	}
 	return append(nsObj, objs...), nil
+}
+
+// settle waits, within the install's timeout, while the add-on's
+// namespace is still being deleted by an earlier Uninstall.
+func settle(ctx context.Context, c *apply.Client, o Options) error {
+	ctx, cancel := context.WithTimeout(ctx, o.Timeout)
+	defer cancel()
+	if err := apply.Settled(ctx, c.Kube, o.Namespace, 2*time.Second); err != nil {
+		return fmt.Errorf("prometheus: waiting for namespace %s to be deleted: %w", o.Namespace, err)
+	}
+	return nil
 }

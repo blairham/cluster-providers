@@ -70,3 +70,9 @@ jobs:
         env:
           CLUSTER_PROVIDERS_REAL_ADDONS: "1"
         run: go test -race -count=1 -run '^TestReal' -v ./addons/...
+      - name: Install Chaos Mesh on kind
+        if: needs.changes.outputs.code == 'true'
+        working-directory: addons/chaosmesh
+        env:
+          CLUSTER_PROVIDERS_REAL_ADDONS: "1"
+        run: go test -race -count=1 -run '^TestReal' -v ./...
