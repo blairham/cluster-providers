@@ -1,0 +1,49 @@
+name: Bug report
+description: Something cluster-providers got wrong
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. **If cluster-providers read a kubeconfig or file it
+        was not given, deleted or changed something it did not create, accepted a
+        certificate it should not have, or put a credential in an error, event or
+        output, that is a security issue** -- report it privately through
+        Security → Report a vulnerability, not here.
+
+        Kubeconfigs and options can name hosts and credentials. Paste only what
+        reproduces the problem, and redact anything private.
+  - type: input
+    id: version
+    attributes:
+      label: Versions
+      description: "The cluster-providers version in your go.mod, `go version`, and the Kubernetes version of the cluster."
+    validations:
+      required: true
+  - type: dropdown
+    id: part
+    attributes:
+      label: Which part?
+      options:
+        - the provider contract or registry
+        - the existing provider
+        - the kind provider
+        - the vcluster provider or an exposure
+        - an add-on
+        - the conformance suite
+        - something else
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: The call you made and the options you passed.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Output
+      description: The error or log output. Redact anything private.
+      render: shell

@@ -1,0 +1,24 @@
+name: Feature request
+description: Something cluster-providers should do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What would you like cluster-providers to do?
+      description: The problem first, then the change you have in mind.
+    validations:
+      required: true
+  - type: dropdown
+    id: part
+    attributes:
+      label: Which part?
+      options:
+        - the provider contract or registry
+        - a built-in provider
+        - a new provider
+        - add-ons
+        - the conformance suite
+        - something else
+    validations:
+      required: true
