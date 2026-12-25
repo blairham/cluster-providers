@@ -5,6 +5,7 @@ package cluster
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -32,6 +33,15 @@ type Capabilities struct {
 	// DefaultIngress is true when an Ingress that names no class is
 	// served.
 	DefaultIngress bool
+	// StorageClasses are the StorageClasses a PersistentVolumeClaim may
+	// name, sorted. Empty means none.
+	StorageClasses []string
+	// DefaultStorageClass is the StorageClass a claim that names none
+	// gets. Empty means such a claim is never bound.
+	DefaultStorageClass string
+	// Zones are the zones the cluster's nodes are in, from their
+	// topology.kubernetes.io/zone labels, sorted. Empty means no node says.
+	Zones []string
 }
 
 // Validate reports every inconsistency in c as a [*CapabilitiesError], or
@@ -53,6 +63,12 @@ func (c Capabilities) Validate() error {
 		if w.FailMode != FailClosed && w.FailMode != FailOpen {
 			problems = append(problems, fmt.Sprintf("unknown workload identity fail mode %q", w.FailMode))
 		}
+	}
+	if c.DefaultStorageClass != "" && !slices.Contains(c.StorageClasses, c.DefaultStorageClass) {
+		problems = append(
+			problems,
+			fmt.Sprintf("the default StorageClass %q is not one of the StorageClasses", c.DefaultStorageClass),
+		)
 	}
 	seen := map[string]bool{}
 	for _, g := range c.NodeGroups {

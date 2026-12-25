@@ -20,18 +20,22 @@ import (
 type Routes map[string]string
 
 // DefaultRoutes returns the usual answers: kube-system's UID is uid,
-// "nginx" is the default IngressClass, the version is v1.33.0, and there
-// are two nodes, "cp" (control-plane) and "worker".
+// "nginx" is the default IngressClass, "standard" the default of two
+// StorageClasses, the version is v1.33.0, and there are two nodes, "cp"
+// (control-plane, in zone-a) and "worker" (in zone-b).
 func DefaultRoutes(uid string) Routes {
 	return Routes{
 		"/api/v1/namespaces/kube-system": `{"kind":"Namespace","apiVersion":"v1","metadata":{"name":"kube-system","uid":"` + uid + `"}}`,
 		"/apis/networking.k8s.io/v1/ingressclasses": `{"kind":"IngressClassList","apiVersion":"networking.k8s.io/v1","items":[
 			{"metadata":{"name":"other"}},
 			{"metadata":{"name":"nginx","annotations":{"ingressclass.kubernetes.io/is-default-class":"true"}}}]}`,
+		"/apis/storage.k8s.io/v1/storageclasses": `{"kind":"StorageClassList","apiVersion":"storage.k8s.io/v1","items":[
+			{"metadata":{"name":"standard","annotations":{"storageclass.kubernetes.io/is-default-class":"true"}},"provisioner":"example.dev/local"},
+			{"metadata":{"name":"fast"},"provisioner":"example.dev/local"}]}`,
 		"/version": `{"major":"1","minor":"33","gitVersion":"v1.33.0"}`,
 		"/api/v1/nodes": `{"kind":"NodeList","apiVersion":"v1","items":[
-			{"metadata":{"name":"worker","labels":{"node-role.kubernetes.io/worker":""}}},
-			{"metadata":{"name":"cp","labels":{"node-role.kubernetes.io/control-plane":""}}}]}`,
+			{"metadata":{"name":"worker","labels":{"node-role.kubernetes.io/worker":"","topology.kubernetes.io/zone":"zone-b"}}},
+			{"metadata":{"name":"cp","labels":{"node-role.kubernetes.io/control-plane":"","topology.kubernetes.io/zone":"zone-a"}}}]}`,
 	}
 }
 

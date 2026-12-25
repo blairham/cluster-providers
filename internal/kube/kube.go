@@ -78,7 +78,50 @@ func Discover(ctx context.Context, c kubernetes.Interface) (cluster.Capabilities
 	case len(names) == 1:
 		caps.IngressClass = names[0]
 	}
+	if serr := discoverStorage(ctx, c, &caps); serr != nil {
+		return caps, serr
+	}
+	nodes, err := c.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return caps, fmt.Errorf("listing nodes: %w", err)
+	}
+	for i := range nodes.Items {
+		if z := nodes.Items[i].Labels[zoneLabel]; z != "" && !slices.Contains(caps.Zones, z) {
+			caps.Zones = append(caps.Zones, z)
+		}
+	}
+	slices.Sort(caps.Zones)
 	return caps, nil
+}
+
+// zoneLabel is the well-known label a node's zone is in.
+const zoneLabel = "topology.kubernetes.io/zone"
+
+// defaultStorageClass is the annotation that makes a StorageClass the
+// default.
+const defaultStorageClass = "storageclass.kubernetes.io/is-default-class"
+
+// discoverStorage fills in the cluster's StorageClasses and its default:
+// with more than one marked, the API server gives a claim the newest, as it
+// does.
+func discoverStorage(ctx context.Context, c kubernetes.Interface, caps *cluster.Capabilities) error {
+	list, err := c.StorageV1().StorageClasses().List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return fmt.Errorf("listing StorageClasses: %w", err)
+	}
+	var newest metav1.Time
+	for _, sc := range list.Items {
+		caps.StorageClasses = append(caps.StorageClasses, sc.Name)
+		if sc.Annotations[defaultStorageClass] != "true" {
+			continue
+		}
+		if caps.DefaultStorageClass == "" || newest.Before(&sc.CreationTimestamp) ||
+			(newest.Equal(&sc.CreationTimestamp) && sc.Name < caps.DefaultStorageClass) {
+			caps.DefaultStorageClass, newest = sc.Name, sc.CreationTimestamp
+		}
+	}
+	slices.Sort(caps.StorageClasses)
+	return nil
 }
 
 // Describe fills in the server, version and nodes of d.
