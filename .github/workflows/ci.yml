@@ -36,8 +36,8 @@ jobs:
     name: Changes
     uses: blairham/.github/.github/workflows/go-changes.yml@2153272b0201b125bdc7e86f60741df1be8a6f6d # v0.0.8
 
-  # Real clusters, on pull requests kind only. The runner's docker is the
-  # runtime; the kind library needs no kind binary.
+  # Real clusters, on pull requests kind and k3s only: both run in the
+  # runner's docker, and the kind library needs no kind binary.
   kind:
     name: Real kind cluster
     needs: changes
@@ -65,6 +65,18 @@ jobs:
         env:
           CLUSTER_PROVIDERS_REAL_VCLUSTER: "1"
         run: go test -race -count=1 -run '^TestReal' -v ./...
+      # k3s in docker, as the k3s provider makes it: the conformance suite
+      # with another owner's cluster as the unowned one. It must pass, not
+      # skip.
+      - name: Run the conformance suite on k3s
+        if: needs.changes.outputs.code == 'true'
+        working-directory: k3s
+        env:
+          CLUSTER_PROVIDERS_REAL_K3S: "1"
+        run: |
+          set -euo pipefail
+          go test -race -count=1 -run '^TestReal' -v ./... 2>&1 | tee "$RUNNER_TEMP/k3s.log"
+          grep -q '^--- PASS: TestRealConformance ' "$RUNNER_TEMP/k3s.log"
       - name: Install the add-ons on kind
         if: needs.changes.outputs.code == 'true'
         env:

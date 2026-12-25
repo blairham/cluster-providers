@@ -3,7 +3,7 @@
 # The repository holds more than one Go module: the main one and those that
 # carry heavy dependencies (the Helm SDK), so a consumer of the main module
 # never pulls them. Every target runs in each.
-MODULES := . chart vcluster addons/chaosmesh
+MODULES := . chart vcluster k3s addons/chaosmesh
 
 all: build
 
