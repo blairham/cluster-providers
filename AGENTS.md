@@ -6,7 +6,7 @@ Guidance for AI coding agents working in this repo. `CLAUDE.md` imports it.
 
 One contract for making, finding and connecting to Kubernetes clusters. Providers register
 in-process, `database/sql`-driver style, and are chosen at run time by name from a backend or a
-flag. Built in: `existing`, `kind` and the layered `vcluster`; add-ons (Chaos Mesh, Prometheus,
+flag. Built in: `existing`, `kind`, `k3s` and the layered `vcluster`; add-ons (Chaos Mesh, Prometheus,
 service stand-ins) install on any provider's cluster; a conformance suite every provider runs
 against itself. Module `github.com/blairham/cluster-providers`, Go 1.27. Sessions satisfy
 `github.com/blairham/stack-spec`'s `engine.Session`.
@@ -35,9 +35,11 @@ decisions).
 | `conformance/` | main | the suite every provider runs against itself |
 | `chart/` | own | renders a vendored Helm chart to objects; no releases, no fetching |
 | `vcluster/` | own | the layered provider and its `Exposure` |
+| `k3s/` | own | provider for k3s clusters, one server in one docker container, through the docker Engine API |
 | `addons/chaosmesh/` | own | the Chaos Mesh add-on, from its vendored chart |
 
-The modules other than the main one need the Helm SDK. Each sub-module requires the main module at
+The modules other than the main one carry what the main one must not: the Helm SDK, or (`k3s`) the
+docker Engine API client. Each sub-module requires the main module at
 a tagged release and replaces it with `../` for development in this repository; the `require` line
 must name a release that has what it uses before the sub-module is released.
 
@@ -103,6 +105,7 @@ must name a release that has what it uses before the sub-module is released.
 - `go test -race ./...` needs no cluster and no docker, and never touches the real kubeconfig or
   home directory: files a test reads or writes live under `t.TempDir()`, and `t.Setenv` points
   `HOME` and `KUBECONFIG` at it, so a stray read is caught rather than served.
-- Real-cluster tests run in CI only; pull requests run on kind only.
+- Real-cluster tests run in CI only; pull requests run on kind and k3s only (both in the runner's
+  docker, in the `Real kind cluster` job).
 - New functionality comes with tests in the same pull request; a bug fix with the test that would
   have caught it.
