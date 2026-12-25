@@ -68,7 +68,7 @@ jobs:
       packages: write # go-release.yml asks for it; nothing here pushes images
       id-token: write # keyless cosign and provenance signing
       attestations: write # store the provenance in the repository's attestations
-    uses: blairham/.github/.github/workflows/go-release.yml@97142d2a0a103d077307ab8e812a818f9a82e2b1 # v0.0.7
+    uses: blairham/.github/.github/workflows/go-release.yml@2153272b0201b125bdc7e86f60741df1be8a6f6d # v0.0.8
     with:
       tag: ${{ inputs.tag }}
       snapshot: ${{ inputs.dry-run == true }}

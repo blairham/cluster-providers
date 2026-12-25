@@ -25,7 +25,7 @@ concurrency:
 jobs:
   ci:
     name: CI
-    uses: blairham/.github/.github/workflows/go-ci.yml@97142d2a0a103d077307ab8e812a818f9a82e2b1 # v0.0.7
+    uses: blairham/.github/.github/workflows/go-ci.yml@2153272b0201b125bdc7e86f60741df1be8a6f6d # v0.0.8
     with:
       # The repository holds several Go modules (Makefile MODULES); `go build
       # ./...` at the root reaches only the main one.
@@ -34,7 +34,7 @@ jobs:
 
   changes:
     name: Changes
-    uses: blairham/.github/.github/workflows/go-changes.yml@97142d2a0a103d077307ab8e812a818f9a82e2b1 # v0.0.7
+    uses: blairham/.github/.github/workflows/go-changes.yml@2153272b0201b125bdc7e86f60741df1be8a6f6d # v0.0.8
 
   # Real clusters, on pull requests kind only. The runner's docker is the
   # runtime; the kind library needs no kind binary.
