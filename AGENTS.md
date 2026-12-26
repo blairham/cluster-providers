@@ -44,7 +44,9 @@ docker Engine API client, or (`eks`) the AWS SDK. Each sub-module requires the m
 a tagged release and replaces it with `../` for development in this repository. release-please
 releases every module from one commit, tagging the sub-modules `<path>/vX.Y.Z` (`k3s/v0.0.0`), so a
 sub-module that uses something new in the main module requires the version that release will tag:
-the `require` line names the main module's next version, never one without what it uses.
+the `require` line names the main module's next version, never one without what it uses. The
+root package's `exclude-paths` lists every sub-module, so a change inside one releases only that
+module; `modules_test.go` fails when a module is missing from `go.work`, the packages or those paths.
 
 ## Design decisions
 

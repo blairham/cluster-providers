@@ -58,7 +58,15 @@
     }
   ],
   "packages": {
-    ".": {},
+    ".": {
+      "exclude-paths": [
+        "chart",
+        "vcluster",
+        "k3s",
+        "eks",
+        "addons/chaosmesh"
+      ]
+    },
     "chart": {
       "component": "chart",
       "include-component-in-tag": true,
