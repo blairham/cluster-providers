@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.0](https://github.com/blairham/cluster-providers/compare/v0.0.0...v0.1.0) (2026-12-26)
+
+
+### Added
+
+* **cluster:** storage classes and zones in Capabilities ([#23](https://github.com/blairham/cluster-providers/issues/23)) ([e57a8a7](https://github.com/blairham/cluster-providers/commit/e57a8a708fde5a9c521d836401d6fbc144049407))
+* **eks:** attach to existing EKS clusters, with Pod Identity grants ([#24](https://github.com/blairham/cluster-providers/issues/24)) ([87da594](https://github.com/blairham/cluster-providers/commit/87da59486cf17ad06f6b4c2982b06405ae660d93))
+* **k3s:** a provider for k3s clusters in docker ([#16](https://github.com/blairham/cluster-providers/issues/16)) ([795a29a](https://github.com/blairham/cluster-providers/commit/795a29a2b4b85269398c96f4259d30eb51a6f3bb))
+
+
+### Fixed
+
+* **deps:** golang.org/x/net v0.64.0 in chart and otel v1.47.0 in k3s ([#25](https://github.com/blairham/cluster-providers/issues/25)) ([5d08310](https://github.com/blairham/cluster-providers/commit/5d0831077496d62e6b01f1419dae27caa8aca4cf))
+
 ## 0.0.0 (2026-12-24)
 
 
