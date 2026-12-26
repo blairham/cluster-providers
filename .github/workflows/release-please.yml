@@ -50,6 +50,21 @@ jobs:
           token: ${{ steps.app.outputs.token }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+      # Every module is released from one commit, and GitHub marks whichever
+      # release was created last as Latest: a sub-module's, since the main
+      # module's is created first. Latest is for the main module, so move it
+      # back to that module's newest release whenever anything was released.
+      - name: Keep the main module's release marked Latest
+        if: steps.release.outputs.releases_created == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag=$(gh release list --exclude-drafts --exclude-pre-releases --limit 100 \
+            --json tagName --jq '[.[].tagName | select(test("^v[0-9]"))] | first')
+          if [ -n "$tag" ] && [ "$tag" != null ]; then
+            gh release edit "$tag" --latest
+          fi
 
   release:
     name: Release
