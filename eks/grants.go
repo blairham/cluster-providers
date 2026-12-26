@@ -113,18 +113,18 @@ func (p *provider) granting(ctx context.Context, ref cluster.Ref, g cluster.Gran
 			return &cluster.OptionsError{Provider: Name(), Problems: problems}
 		}
 	}
-	if _, err := p.describe(ctx, ref); err != nil {
-		return err
-	}
-	agent, err := p.hasPodIdentityAgent(ctx, ref.Name)
+	// The same test as the capability Lookup reports, so the two never
+	// disagree.
+	info, _, _, err := p.connect(ctx, ref)
 	if err != nil {
 		return err
 	}
-	if !agent {
+	if info.Capabilities.WorkloadIdentity == nil {
 		return &cluster.UnsupportedError{
 			Provider: Name(),
 			Op: fmt.Sprintf(
-				"granting a workload identity on cluster %q, which does not run %s",
+				"granting a workload identity on cluster %q, where no pod can use one: Pod Identity needs %s "+
+					"or Auto Mode, and a Linux EC2 node; pods on Fargate never get one",
 				ref.Name,
 				podIdentityAgent,
 			),
