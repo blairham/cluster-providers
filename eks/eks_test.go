@@ -151,12 +151,22 @@ func (f *fakeAPI) DeletePodIdentityAssociation(
 // "web", whose tokens are counted.
 func setup(t *testing.T) (*provider, *fakeAPI, *int) {
 	t.Helper()
+	return setupWith(t, "")
+}
+
+// setupWith is setup with the cluster's NodeList, when nodes is not empty.
+func setupWith(t *testing.T, nodes string) (*provider, *fakeAPI, *int) {
+	t.Helper()
 	stray := t.TempDir()
 	t.Setenv("HOME", stray)
 	t.Setenv("KUBECONFIG", filepath.Join(stray, "config"))
 	t.Setenv("AWS_ACCESS_KEY_ID", "stray")
 	t.Setenv("AWS_REGION", "stray-region-1")
-	srv := kubetest.Start(t, kubetest.DefaultRoutes("uid-eks"))
+	routes := kubetest.DefaultRoutes("uid-eks")
+	if nodes != "" {
+		routes["/api/v1/nodes"] = nodes
+	}
+	srv := kubetest.Start(t, routes)
 	f := &fakeAPI{
 		clusters: map[string]*ekstypes.Cluster{"web": {
 			Name: aws.String("web"), Arn: aws.String("arn:aws:eks:us-east-1:000000000000:cluster/web"),
@@ -422,5 +432,79 @@ func TestATokenIsAPresignedCallerIdentityForTheCluster(t *testing.T) {
 		q.Get("X-Amz-Signature") == "" || q.Get("X-Amz-Expires") != "60" ||
 		!slices.Contains(strings.Split(q.Get("X-Amz-SignedHeaders"), ";"), clusterHeader) {
 		t.Errorf("presigned URL %s", u)
+	}
+}
+
+// nodeList is a NodeList of nodes with the given compute-type labels, each
+// a Linux node; "" leaves the label off, as on a plain EC2 node.
+func nodeList(computeTypes ...string) string {
+	items := make([]string, 0, len(computeTypes))
+	for i, ct := range computeTypes {
+		labels := `"kubernetes.io/os":"linux","topology.kubernetes.io/zone":"zone-a"`
+		if ct != "" {
+			labels += `,"` + computeTypeLabel + `":"` + ct + `"`
+		}
+		items = append(items, fmt.Sprintf(`{"metadata":{"name":"node-%d","labels":{%s}}}`, i, labels))
+	}
+	return `{"kind":"NodeList","apiVersion":"v1","items":[` + strings.Join(items, ",") + `]}`
+}
+
+// Pod Identity reaches only pods on Linux EC2 nodes: a cluster whose pods all
+// run on Fargate (or hybrid nodes) offers no workload identity, even with the
+// agent installed, and refuses a grant; a managed node group or a plain EC2
+// node is enough; Auto Mode needs no agent add-on.
+func TestWorkloadIdentityIsOfferedOnlyWherePodsCanUseIt(t *testing.T) {
+	g := cluster.Grant{Namespace: "default", ServiceAccount: "app", Role: "arn:aws:iam::000000000000:role/app"}
+	for _, tc := range []struct {
+		name       string
+		nodes      string
+		nodeGroups bool
+		agent      bool
+		autoMode   bool
+		want       bool
+	}{
+		{name: "all Fargate, with the agent", nodes: nodeList("fargate", "fargate"), agent: true},
+		{name: "Fargate and hybrid, with the agent", nodes: nodeList("fargate", "hybrid"), agent: true},
+		{name: "a plain EC2 node beside Fargate", nodes: nodeList("fargate", ""), agent: true, want: true},
+		{name: "a managed node group, no nodes yet", nodes: nodeList(), nodeGroups: true, agent: true, want: true},
+		{name: "EC2 nodes without the agent", nodes: nodeList(""), nodeGroups: true},
+		{name: "Auto Mode without the add-on", nodes: nodeList("auto"), autoMode: true, want: true},
+		{name: "Auto Mode with no nodes yet", nodes: nodeList(), autoMode: true, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, f, _ := setupWith(t, tc.nodes)
+			if !tc.nodeGroups {
+				f.nodeGroups = map[string][]ekstypes.Taint{}
+			}
+			f.agent = tc.agent
+			if tc.autoMode {
+				f.clusters["web"].ComputeConfig = &ekstypes.ComputeConfigResponse{Enabled: aws.Bool(true)}
+			}
+			info, err := p.Lookup(t.Context(), cluster.Ref{Name: "web"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := info.Capabilities.WorkloadIdentity != nil; got != tc.want {
+				t.Errorf("workload identity offered: %v, want %v", got, tc.want)
+			}
+			err = p.Grant(t.Context(), cluster.Ref{Name: "web"}, g)
+			if tc.want && err != nil {
+				t.Errorf("Grant: %v", err)
+			}
+			if !tc.want && !errors.Is(err, cluster.ErrUnsupported) {
+				t.Errorf("Grant where no pod can use it: %v, want ErrUnsupported", err)
+			}
+		})
+	}
+}
+
+// Fargate profiles are not node groups: only managed node groups are, so an
+// all-Fargate cluster reports none.
+func TestFargateProfilesAreNotNodeGroups(t *testing.T) {
+	p, f, _ := setupWith(t, nodeList("fargate"))
+	f.nodeGroups = map[string][]ekstypes.Taint{}
+	info, err := p.Lookup(t.Context(), cluster.Ref{Name: "web"})
+	if err != nil || len(info.Capabilities.NodeGroups) != 0 {
+		t.Errorf("node groups = %+v, %v; want none", info.Capabilities.NodeGroups, err)
 	}
 }
