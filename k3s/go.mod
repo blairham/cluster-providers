@@ -3,7 +3,7 @@ module github.com/blairham/cluster-providers/k3s
 go 1.27.5
 
 require (
-	github.com/blairham/cluster-providers v0.0.0
+	github.com/blairham/cluster-providers v0.1.0
 	github.com/blairham/stack-spec v0.1.0
 	github.com/containerd/errdefs v1.0.0
 	github.com/moby/moby/api v1.56.1

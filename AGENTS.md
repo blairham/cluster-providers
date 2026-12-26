@@ -41,8 +41,10 @@ decisions).
 
 The modules other than the main one carry what the main one must not: the Helm SDK, (`k3s`) the
 docker Engine API client, or (`eks`) the AWS SDK. Each sub-module requires the main module at
-a tagged release and replaces it with `../` for development in this repository; the `require` line
-must name a release that has what it uses before the sub-module is released.
+a tagged release and replaces it with `../` for development in this repository. release-please
+releases every module from one commit, tagging the sub-modules `<path>/vX.Y.Z` (`k3s/v0.0.0`), so a
+sub-module that uses something new in the main module requires the version that release will tag:
+the `require` line names the main module's next version, never one without what it uses.
 
 ## Design decisions
 
@@ -98,8 +100,9 @@ must name a release that has what it uses before the sub-module is released.
 - `ci.yml` calls `blairham/.github`'s `go-ci.yml` (Pre-commit, Build and test, Fuzz); its checks
   report as `CI / <job>`.
 - `pr-title.yml` requires a Conventional Commit title: it is the changelog entry and the bump.
-- Releases are release-please's (`release-please.yml`): merging its `chore(main): release X.Y.Z`
-  pull request tags and calls `release.yml`, which runs `go-release.yml`. It is a library, so
+- Releases are release-please's (`release-please.yml`): merging its release pull request
+  tags every module it releases and calls `release.yml` for the main module, which runs
+  `go-release.yml`; a sub-module's release is its tag and GitHub release. It is a library, so
   nothing is built: the release is the tagged source archive, a signed `checksums.txt` and
   provenance. The first release is `v0.0.0`.
 - The repository needs the same settings as the other release-please repos: the

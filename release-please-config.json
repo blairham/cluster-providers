@@ -58,6 +58,31 @@
     }
   ],
   "packages": {
-    ".": {}
+    ".": {},
+    "chart": {
+      "component": "chart",
+      "include-component-in-tag": true,
+      "tag-separator": "/"
+    },
+    "vcluster": {
+      "component": "vcluster",
+      "include-component-in-tag": true,
+      "tag-separator": "/"
+    },
+    "k3s": {
+      "component": "k3s",
+      "include-component-in-tag": true,
+      "tag-separator": "/"
+    },
+    "eks": {
+      "component": "eks",
+      "include-component-in-tag": true,
+      "tag-separator": "/"
+    },
+    "addons/chaosmesh": {
+      "component": "addons/chaosmesh",
+      "include-component-in-tag": true,
+      "tag-separator": "/"
+    }
   }
 }
