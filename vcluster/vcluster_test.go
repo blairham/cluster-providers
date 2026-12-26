@@ -16,11 +16,13 @@ import (
 	"github.com/blairham/stack-spec/engine"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/clientcmd"
+	"sigs.k8s.io/yaml"
 
 	"github.com/blairham/cluster-providers/cluster"
 	"github.com/blairham/cluster-providers/internal/session"
@@ -133,13 +135,16 @@ func setup(t *testing.T, owner string) *world {
 					if _, err := w.kube.AppsV1().StatefulSets(ns).Create(ctx, &appsv1.StatefulSet{
 						ObjectMeta: metav1.ObjectMeta{Name: o.GetName(), Namespace: ns},
 						Status:     appsv1.StatefulSetStatus{ReadyReplicas: 1},
-					}, metav1.CreateOptions{}); err != nil {
+					}, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
 						return err
 					}
 					_, err := w.kube.CoreV1().Secrets(ns).Create(ctx, &corev1.Secret{
 						ObjectMeta: metav1.ObjectMeta{Name: "vc-" + o.GetName(), Namespace: ns},
 						Data:       map[string][]byte{"config": []byte(vcKubeconfig)},
 					}, metav1.CreateOptions{})
+					if apierrors.IsAlreadyExists(err) {
+						return nil // applied again: server-side apply would update it
+					}
 					return err
 				}
 				return nil
@@ -383,4 +388,102 @@ func TestNewChecks(t *testing.T) {
 	if _, err := New(nil, cluster.Ref{}, Options{}, cluster.Settings{Owner: "me"}); err == nil {
 		t.Error("no host: accepted")
 	}
+}
+
+// controlPlaneConfig is the control plane's configuration among objs.
+func controlPlaneConfig(t *testing.T, objs []*unstructured.Unstructured) string {
+	t.Helper()
+	config := ""
+	for _, o := range objs {
+		if o.GetKind() == "Secret" && strings.HasPrefix(o.GetName(), "vc-config-") {
+			enc, _, _ := unstructured.NestedString(o.Object, "data", "config.yaml")
+			b, err := base64.StdEncoding.DecodeString(enc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			config = string(b)
+		}
+	}
+	return config
+}
+
+// A caller's values reach the chart, merged over this package's, but never
+// replace what the exposure needs; and an owned virtual cluster is applied
+// again when they change, and only then.
+func TestValuesAreMergedAndAChangeIsApplied(t *testing.T) {
+	w := setup(t, "me")
+	w.p.opts.Values = map[string]any{
+		"policies": map[string]any{"limitRange": map[string]any{"enabled": true}},
+		"controlPlane": map[string]any{
+			"service": map[string]any{"spec": map[string]any{"type": "LoadBalancer"}},
+			"proxy":   map[string]any{"extraSANs": []any{"caller.example"}},
+		},
+	}
+	ref := cluster.Ref{Name: "dev"}
+	if _, err := w.p.Ensure(t.Context(), cluster.Request{Ref: ref}); err != nil {
+		t.Fatal(err)
+	}
+	config := controlPlaneConfig(t, w.applied)
+	if policy(t, config, "limitRange") != true {
+		t.Errorf("the caller's limitRange is not in the configuration:\n%s", config)
+	}
+	if !strings.Contains(config, "extraSANs:\n    - web.example.dev") || strings.Contains(config, "caller.example") {
+		t.Errorf("the exposure's SANs were replaced:\n%s", config)
+	}
+	for _, o := range w.applied {
+		if o.GetKind() == "Service" && o.GetName() == "dev" {
+			if typ, _, _ := unstructured.NestedString(o.Object, "spec", "type"); typ != "NodePort" {
+				t.Errorf("Service type %q, want the plan's NodePort", typ)
+			}
+		}
+	}
+
+	n := len(w.applied)
+	if _, err := w.p.Ensure(t.Context(), cluster.Request{Ref: ref}); err != nil {
+		t.Fatal(err)
+	}
+	if len(w.applied) != n {
+		t.Errorf("unchanged values applied %d objects again", len(w.applied)-n)
+	}
+
+	w.p.opts.Values["policies"] = map[string]any{"resourceQuota": map[string]any{"enabled": true}}
+	info, err := w.p.Ensure(t.Context(), cluster.Request{Ref: ref})
+	if err != nil || info.Created {
+		t.Fatalf("Ensure after a change = %+v, %v", info, err)
+	}
+	if len(w.applied) == n {
+		t.Fatal("changed values were not applied")
+	}
+	if config := controlPlaneConfig(t, w.applied[n:]); policy(t, config, "resourceQuota") != true {
+		t.Errorf("the changed values are not in the configuration:\n%s", config)
+	}
+}
+
+func TestMergeKeepsSiblingsAndCopiesMaps(t *testing.T) {
+	src := map[string]any{"a": map[string]any{"b": 2}}
+	dst := map[string]any{"a": map[string]any{"c": 3}, "d": 4}
+	merge(dst, src)
+	a, _ := dst["a"].(map[string]any)
+	if a["b"] != 2 || a["c"] != 3 || dst["d"] != 4 {
+		t.Errorf("merged = %v", dst)
+	}
+	fresh := map[string]any{}
+	merge(fresh, src)
+	fa, _ := fresh["a"].(map[string]any)
+	fa["b"] = 9
+	if sa, _ := src["a"].(map[string]any); sa["b"] != 2 {
+		t.Error("merge shared a map with its source")
+	}
+}
+
+// policy is policies.<name>.enabled in a control plane configuration.
+func policy(t *testing.T, config, name string) any {
+	t.Helper()
+	var c struct {
+		Policies map[string]map[string]any `json:"policies"`
+	}
+	if err := yaml.Unmarshal([]byte(config), &c); err != nil {
+		t.Fatal(err)
+	}
+	return c.Policies[name]["enabled"]
 }

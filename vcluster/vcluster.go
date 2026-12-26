@@ -29,6 +29,7 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -78,6 +79,13 @@ type Options struct {
 	// Timeout bounds how long Ensure waits for a new virtual cluster to
 	// run. Zero means five minutes.
 	Timeout time.Duration
+	// Values are chart values merged over this package's, a map at a time,
+	// so a caller can add policies, quotas or integrations. The API
+	// server's Service and certificate names (the exposure's), the open
+	// source image and ServiceAccount syncing are this package's and are
+	// kept. A virtual cluster this caller owns is applied again when its
+	// values change.
+	Values map[string]any
 }
 
 // New returns a provider that makes virtual clusters on the cluster hostRef
@@ -199,7 +207,7 @@ func (p *provider) Ensure(ctx context.Context, req cluster.Request) (*cluster.In
 	info, err := p.info(ctx, hs, hc, req.Ref)
 	switch {
 	case err == nil && info.Owner == p.settings.Owner:
-		return info, nil
+		return p.update(ctx, hs, hc, req.Ref, info)
 	case err == nil && !req.Adopt:
 		return nil, &cluster.NotOwnedError{Provider: Name(), Ref: req.Ref, Owner: info.Owner}
 	case err == nil:
@@ -214,21 +222,8 @@ func (p *provider) Ensure(ctx context.Context, req cluster.Request) (*cluster.In
 	}}, metav1.CreateOptions{}); err != nil {
 		return nil, fmt.Errorf("vcluster %s: creating its host namespace: %w", vc.Name, err)
 	}
-	plan, err := p.opts.Exposure.Prepare(ctx, hs, vc)
-	if err != nil {
-		return nil, fmt.Errorf("vcluster %s: %s: %w", vc.Name, p.opts.Exposure.Name(), err)
-	}
-	objs, err := p.render(ctx, vc, plan)
-	if err != nil {
-		return nil, err
-	}
-	for _, o := range objs {
-		if err = hc.apply(ctx, o); err != nil {
-			return nil, fmt.Errorf("vcluster %s: applying %s %s: %w", vc.Name, o.GetKind(), o.GetName(), err)
-		}
-	}
-	if err = p.waitReady(ctx, hc, vc); err != nil {
-		return nil, err
+	if ierr := p.install(ctx, hs, hc, vc); ierr != nil {
+		return nil, ierr
 	}
 	info, err = p.info(ctx, hs, hc, req.Ref)
 	if err != nil {
@@ -236,6 +231,88 @@ func (p *provider) Ensure(ctx context.Context, req cluster.Request) (*cluster.In
 	}
 	info.Created = true
 	return info, nil
+}
+
+// install renders the chart for vc with the exposure's plan, applies it,
+// records the values it was applied with on the host namespace, and waits
+// for the virtual cluster to run.
+func (p *provider) install(ctx context.Context, hs cluster.Session, hc *hostClient, vc Instance) error {
+	plan, err := p.opts.Exposure.Prepare(ctx, hs, vc)
+	if err != nil {
+		return fmt.Errorf("vcluster %s: %s: %w", vc.Name, p.opts.Exposure.Name(), err)
+	}
+	objs, err := p.render(ctx, vc, plan)
+	if err != nil {
+		return err
+	}
+	for _, o := range objs {
+		if err = hc.apply(ctx, o); err != nil {
+			return fmt.Errorf("vcluster %s: applying %s %s: %w", vc.Name, o.GetKind(), o.GetName(), err)
+		}
+	}
+	if err := p.recordValues(ctx, hc, vc, plan); err != nil {
+		return err
+	}
+	return p.waitReady(ctx, hc, vc)
+}
+
+// update applies an owned virtual cluster again when the values it would
+// be installed with are not the ones its host namespace records.
+func (p *provider) update(
+	ctx context.Context, hs cluster.Session, hc *hostClient, ref cluster.Ref, info *cluster.Info,
+) (*cluster.Info, error) {
+	vc := p.instance(ref)
+	ns, err := hc.kube.CoreV1().Namespaces().Get(ctx, vc.Namespace, metav1.GetOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("vcluster %s: %w", ref.Name, err)
+	}
+	plan, err := p.opts.Exposure.Prepare(ctx, hs, vc)
+	if err != nil {
+		return nil, fmt.Errorf("vcluster %s: %s: %w", vc.Name, p.opts.Exposure.Name(), err)
+	}
+	want, err := valuesHash(p.values(plan))
+	if err != nil {
+		return nil, err
+	}
+	if ns.Annotations[valuesAnnotation] == want {
+		return info, nil
+	}
+	if err := p.install(ctx, hs, hc, vc); err != nil {
+		return nil, err
+	}
+	return p.info(ctx, hs, hc, ref)
+}
+
+// valuesAnnotation on the host namespace is the hash of the values the
+// virtual cluster was last applied with.
+const valuesAnnotation = "cluster-providers.blairham.github.io/vcluster-values"
+
+func (p *provider) recordValues(ctx context.Context, hc *hostClient, vc Instance, plan *Plan) error {
+	h, err := valuesHash(p.values(plan))
+	if err != nil {
+		return err
+	}
+	ns, err := hc.kube.CoreV1().Namespaces().Get(ctx, vc.Namespace, metav1.GetOptions{})
+	if err != nil {
+		return fmt.Errorf("vcluster %s: %w", vc.Name, err)
+	}
+	if ns.Annotations == nil {
+		ns.Annotations = map[string]string{}
+	}
+	ns.Annotations[valuesAnnotation] = h
+	if _, err = hc.kube.CoreV1().Namespaces().Update(ctx, ns, metav1.UpdateOptions{}); err != nil {
+		return fmt.Errorf("vcluster %s: recording its values: %w", vc.Name, err)
+	}
+	return nil
+}
+
+func valuesHash(v map[string]any) (string, error) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return "", fmt.Errorf("vcluster: its values: %w", err)
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:]), nil
 }
 
 func (p *provider) adopt(
@@ -281,7 +358,7 @@ func (p *provider) render(ctx context.Context, vc Instance, plan *Plan) ([]*unst
 	if err != nil {
 		return nil, fmt.Errorf("vcluster: the vendored chart: %w", err)
 	}
-	objs, err := chart.Render(ctx, sub, chart.Release{Name: vc.Name, Namespace: vc.Namespace}, values(plan))
+	objs, err := chart.Render(ctx, sub, chart.Release{Name: vc.Name, Namespace: vc.Namespace}, p.values(plan))
 	if err != nil {
 		return nil, fmt.Errorf("vcluster %s: %w", vc.Name, err)
 	}
@@ -294,6 +371,34 @@ func (p *provider) render(ctx context.Context, vc Instance, plan *Plan) ([]*unst
 		o.SetLabels(l)
 	}
 	return objs, nil
+}
+
+// values are the chart values vc is installed with: the caller's merged
+// over this package's, then the exposure's plan, which nothing overrides.
+func (p *provider) values(plan *Plan) map[string]any {
+	v := values(nil)
+	merge(v, p.opts.Values)
+	merge(v, values(plan))
+	return v
+}
+
+// merge copies src into dst, merging maps key by key; anything else in src
+// replaces what dst holds.
+func merge(dst, src map[string]any) {
+	for k, sv := range src {
+		sm, sok := sv.(map[string]any)
+		dm, dok := dst[k].(map[string]any)
+		if sok && dok {
+			merge(dm, sm)
+			continue
+		}
+		if sok {
+			c := map[string]any{}
+			merge(c, sm)
+			sv = c
+		}
+		dst[k] = sv
+	}
 }
 
 // values are this package's overrides of the chart's values.
