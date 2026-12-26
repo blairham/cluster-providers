@@ -12,9 +12,11 @@ import (
 
 func TestCapabilitiesValidate(t *testing.T) {
 	good := cluster.Capabilities{
-		Registry:         &cluster.ImageRegistry{Push: "localhost:5001"},
-		WorkloadIdentity: &cluster.WorkloadIdentity{Request: cluster.IdentityByAssociation, FailMode: cluster.FailClosed},
-		LoadBalancer:     cluster.LoadBalancerProvided,
+		Registry:            &cluster.ImageRegistry{Push: "localhost:5001"},
+		WorkloadIdentity:    &cluster.WorkloadIdentity{Request: cluster.IdentityByAssociation, FailMode: cluster.FailClosed},
+		LoadBalancer:        cluster.LoadBalancerProvided,
+		StorageClasses:      []string{"gp3", "standard"},
+		DefaultStorageClass: "gp3",
 		NodeGroups: []cluster.NodeGroup{
 			{Name: "general"},
 			{Name: "gpu", Taints: []string{"gpu=true:NoSchedule", "spot:PreferNoSchedule"}},
@@ -28,9 +30,11 @@ func TestCapabilitiesValidate(t *testing.T) {
 	}
 
 	bad := cluster.Capabilities{
-		Registry:         &cluster.ImageRegistry{},
-		WorkloadIdentity: &cluster.WorkloadIdentity{Request: "magic", FailMode: "maybe"},
-		LoadBalancer:     "metal",
+		Registry:            &cluster.ImageRegistry{},
+		WorkloadIdentity:    &cluster.WorkloadIdentity{Request: "magic", FailMode: "maybe"},
+		LoadBalancer:        "metal",
+		StorageClasses:      []string{"standard"},
+		DefaultStorageClass: "gp3",
 		NodeGroups: []cluster.NodeGroup{
 			{Name: ""},
 			{Name: "a"},
@@ -43,7 +47,7 @@ func TestCapabilitiesValidate(t *testing.T) {
 		t.Fatalf("got %v, want a *CapabilitiesError", err)
 	}
 	// Every problem is reported, not only the first.
-	if want := 9; len(ce.Problems) != want {
+	if want := 10; len(ce.Problems) != want {
 		t.Errorf("%d problems, want %d: %q", len(ce.Problems), want, ce.Problems)
 	}
 }

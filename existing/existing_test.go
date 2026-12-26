@@ -18,6 +18,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -38,10 +39,15 @@ func apiServer(t *testing.T) *httptest.Server {
 		"/apis/networking.k8s.io/v1/ingressclasses": `{"kind":"IngressClassList","apiVersion":"networking.k8s.io/v1","items":[
 			{"metadata":{"name":"other"}},
 			{"metadata":{"name":"nginx","annotations":{"ingressclass.kubernetes.io/is-default-class":"true"}}}]}`,
+		// Two marked default: the API server gives a claim the newer.
+		"/apis/storage.k8s.io/v1/storageclasses": `{"kind":"StorageClassList","apiVersion":"storage.k8s.io/v1","items":[
+			{"metadata":{"name":"standard","creationTimestamp":"2026-01-01T00:00:00Z","annotations":{"storageclass.kubernetes.io/is-default-class":"true"}},"provisioner":"example.dev/local"},
+			{"metadata":{"name":"slow","creationTimestamp":"2026-09-01T00:00:00Z"},"provisioner":"example.dev/local"},
+			{"metadata":{"name":"fast","creationTimestamp":"2026-06-01T00:00:00Z","annotations":{"storageclass.kubernetes.io/is-default-class":"true"}},"provisioner":"example.dev/local"}]}`,
 		"/version": `{"major":"1","minor":"33","gitVersion":"v1.33.0"}`,
 		"/api/v1/nodes": `{"kind":"NodeList","apiVersion":"v1","items":[
-			{"metadata":{"name":"worker","labels":{"node-role.kubernetes.io/worker":""}}},
-			{"metadata":{"name":"cp","labels":{"node-role.kubernetes.io/control-plane":""}}}]}`,
+			{"metadata":{"name":"worker","labels":{"node-role.kubernetes.io/worker":"","topology.kubernetes.io/zone":"zone-b"}}},
+			{"metadata":{"name":"cp","labels":{"node-role.kubernetes.io/control-plane":"","topology.kubernetes.io/zone":"zone-a"}}}]}`,
 	}
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, ok := routes[r.URL.Path]
@@ -172,6 +178,15 @@ func TestLookupReadsTheCurrentContextAndTheCluster(t *testing.T) {
 	}
 	if info.Capabilities.IngressClass != "nginx" {
 		t.Errorf("IngressClass = %q, want the default class nginx", info.Capabilities.IngressClass)
+	}
+	if c := info.Capabilities; !slices.Equal(c.StorageClasses, []string{"fast", "slow", "standard"}) ||
+		c.DefaultStorageClass != "fast" || !slices.Equal(c.Zones, []string{"zone-a", "zone-b"}) {
+		t.Errorf(
+			"storage %q (default %q), zones %q; want fast, slow, standard (default fast, the newer default) and zone-a, zone-b",
+			c.StorageClasses,
+			c.DefaultStorageClass,
+			c.Zones,
+		)
 	}
 	unchanged(t, path, orig)
 }
