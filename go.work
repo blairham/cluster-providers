@@ -4,6 +4,7 @@ use (
 	.
 	./addons/chaosmesh
 	./chart
+	./eks
 	./k3s
 	./vcluster
 )

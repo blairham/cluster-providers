@@ -1,0 +1,413 @@
+// SPDX-FileCopyrightText: 2026 Blair Hamilton
+// SPDX-License-Identifier: Apache-2.0
+
+// Package eks is the provider for EKS clusters that already exist. It
+// attaches; it never creates or deletes a cluster. Ensure returns a cluster
+// that exists and a [*cluster.UnsupportedError] for one that does not, and
+// Delete refuses every cluster with a [*cluster.NotOwnedError]. A
+// [cluster.Ref]'s Name is the EKS cluster's name.
+//
+// The cluster is found through the EKS API, and reached with a token the
+// provider makes from the caller's AWS credentials, as the EKS API server
+// expects: no kubeconfig is read and none is written. A session mints a new
+// kubeconfig, with a new token, each time it hands one out, since a token
+// lasts minutes.
+//
+// Workload identities are real EKS Pod Identity associations ([Provider.Grant]),
+// tagged with the caller's [cluster.Settings.Owner]; Revoke removes only an
+// association that carries it.
+//
+// The library never touches the process: it never loads AWS configuration
+// itself, since the SDK's loader reads the environment and the home
+// directory. The caller gives it an [aws.Config] ([New]), or the program
+// registering the driver gives it a [LoadConfig] ([Driver]) that may.
+package eks
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	awseks "github.com/aws/aws-sdk-go-v2/service/eks"
+	ekstypes "github.com/aws/aws-sdk-go-v2/service/eks/types"
+	"github.com/blairham/stack-spec/engine"
+	"k8s.io/client-go/tools/clientcmd"
+	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
+
+	"github.com/blairham/cluster-providers/cluster"
+	"github.com/blairham/cluster-providers/internal/kube"
+	"github.com/blairham/cluster-providers/internal/session"
+)
+
+// Name returns the provider's registered name: "eks".
+func Name() string { return "eks" }
+
+// Options choose the AWS region and credentials.
+type Options struct {
+	// Region is the AWS region the clusters are in. Required.
+	Region string `yaml:"region" long:"region" value-name:"REGION" description:"AWS region of the EKS clusters"`
+	// Profile names the credentials to use, for the [LoadConfig] the
+	// driver was given. Empty means its default.
+	Profile string `yaml:"profile" long:"profile" value-name:"NAME" description:"AWS profile to use"`
+}
+
+// LoadConfig returns the AWS configuration for a region and a profile. The
+// program that registers the driver supplies it, and may read the
+// environment and the shared configuration files there, as the SDK's own
+// loader does; the library never does.
+type LoadConfig func(ctx context.Context, region, profile string) (aws.Config, error)
+
+// Driver returns the driver that registers the provider. load makes the AWS
+// configuration from the options; it is required.
+func Driver(load LoadConfig) cluster.Driver { return driver{load: load} }
+
+type driver struct{ load LoadConfig }
+
+func (driver) Name() string { return Name() }
+func (driver) Options() any { return &Options{} }
+
+func (d driver) Open(ctx context.Context, options any, s cluster.Settings) (cluster.Provider, error) {
+	o, ok := options.(*Options)
+	if !ok || o == nil {
+		return nil, &cluster.OptionsError{
+			Provider: Name(),
+			Problems: []string{fmt.Sprintf("options are %T, want *eks.Options", options)},
+		}
+	}
+	if err := check(*o, s); err != nil {
+		return nil, err
+	}
+	if d.load == nil {
+		return nil, &cluster.OptionsError{
+			Provider: Name(),
+			Problems: []string{"the driver was given no way to load AWS configuration"},
+		}
+	}
+	cfg, err := d.load(ctx, o.Region, o.Profile)
+	if err != nil {
+		return nil, fmt.Errorf("eks: loading AWS configuration: %w", err)
+	}
+	return New(*o, s, cfg)
+}
+
+// New returns the provider for the clusters in o's region, reached with
+// cfg's credentials. o.Profile is not used: cfg already holds credentials.
+func New(o Options, s cluster.Settings, cfg aws.Config) (cluster.Provider, error) {
+	if err := check(o, s); err != nil {
+		return nil, err
+	}
+	cfg = cfg.Copy()
+	cfg.Region = o.Region
+	return newProvider(o, s, awseks.NewFromConfig(cfg), stsToken(cfg)), nil
+}
+
+func check(o Options, s cluster.Settings) error {
+	if err := s.Validate(); err != nil {
+		return err
+	}
+	if o.Region == "" {
+		return &cluster.OptionsError{Provider: Name(), Problems: []string{"region: none was named"}}
+	}
+	return nil
+}
+
+// api is the part of the EKS API the provider calls; *eks.Client has it.
+type api interface {
+	DescribeCluster(
+		context.Context,
+		*awseks.DescribeClusterInput,
+		...func(*awseks.Options),
+	) (*awseks.DescribeClusterOutput, error)
+	ListNodegroups(
+		context.Context,
+		*awseks.ListNodegroupsInput,
+		...func(*awseks.Options),
+	) (*awseks.ListNodegroupsOutput, error)
+	DescribeNodegroup(
+		context.Context,
+		*awseks.DescribeNodegroupInput,
+		...func(*awseks.Options),
+	) (*awseks.DescribeNodegroupOutput, error)
+	DescribeAddon(
+		context.Context,
+		*awseks.DescribeAddonInput,
+		...func(*awseks.Options),
+	) (*awseks.DescribeAddonOutput, error)
+	CreatePodIdentityAssociation(
+		context.Context,
+		*awseks.CreatePodIdentityAssociationInput,
+		...func(*awseks.Options),
+	) (*awseks.CreatePodIdentityAssociationOutput, error)
+	ListPodIdentityAssociations(
+		context.Context,
+		*awseks.ListPodIdentityAssociationsInput,
+		...func(*awseks.Options),
+	) (*awseks.ListPodIdentityAssociationsOutput, error)
+	DescribePodIdentityAssociation(
+		context.Context,
+		*awseks.DescribePodIdentityAssociationInput,
+		...func(*awseks.Options),
+	) (*awseks.DescribePodIdentityAssociationOutput, error)
+	DeletePodIdentityAssociation(
+		context.Context,
+		*awseks.DeletePodIdentityAssociationInput,
+		...func(*awseks.Options),
+	) (*awseks.DeletePodIdentityAssociationOutput, error)
+}
+
+// tokenFunc makes a token the named cluster's API server accepts.
+type tokenFunc func(ctx context.Context, cluster string) (string, error)
+
+type provider struct {
+	api      api
+	token    tokenFunc
+	opts     Options
+	settings cluster.Settings
+}
+
+func newProvider(o Options, s cluster.Settings, a api, token tokenFunc) *provider {
+	return &provider{api: a, token: token, settings: s, opts: o}
+}
+
+func (*provider) Name() string { return Name() }
+
+// podIdentityAgent is the EKS add-on that hands associated pods their
+// credentials: without it an association gives a pod nothing.
+const podIdentityAgent = "eks-pod-identity-agent"
+
+// validName is an EKS cluster name.
+var validName = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z_-]{0,99}$`)
+
+func checkName(ref cluster.Ref) error {
+	if !validName.MatchString(ref.Name) {
+		return &cluster.OptionsError{Provider: Name(), Problems: []string{
+			fmt.Sprintf("cluster name %q: want 1 to 100 letters, digits, '-' or '_', starting with a letter or digit", ref.Name),
+		}}
+	}
+	return nil
+}
+
+// describe returns the cluster, or a *cluster.NotFoundError.
+func (p *provider) describe(ctx context.Context, ref cluster.Ref) (*ekstypes.Cluster, error) {
+	if err := checkName(ref); err != nil {
+		return nil, err
+	}
+	out, err := p.api.DescribeCluster(ctx, &awseks.DescribeClusterInput{Name: aws.String(ref.Name)})
+	var nf *ekstypes.ResourceNotFoundException
+	switch {
+	case errors.As(err, &nf):
+		return nil, &cluster.NotFoundError{Provider: Name(), Ref: ref}
+	case err != nil:
+		return nil, fmt.Errorf("eks: describing cluster %q: %w", ref.Name, err)
+	case out.Cluster == nil:
+		return nil, fmt.Errorf("eks: describing cluster %q: no cluster in the answer", ref.Name)
+	}
+	if out.Cluster.Status != ekstypes.ClusterStatusActive {
+		return nil, fmt.Errorf("eks: cluster %q is %s, not ACTIVE", ref.Name, out.Cluster.Status)
+	}
+	return out.Cluster, nil
+}
+
+// kubeconfig is a kubeconfig for c with a new token, its CA verified.
+func (p *provider) kubeconfig(ctx context.Context, c *ekstypes.Cluster) ([]byte, error) {
+	name := aws.ToString(c.Name)
+	if c.CertificateAuthority == nil || aws.ToString(c.CertificateAuthority.Data) == "" {
+		return nil, fmt.Errorf("eks: cluster %q has no certificate authority", name)
+	}
+	ca, err := base64.StdEncoding.DecodeString(aws.ToString(c.CertificateAuthority.Data))
+	if err != nil {
+		return nil, fmt.Errorf("eks: cluster %q: its certificate authority: %w", name, err)
+	}
+	if aws.ToString(c.Endpoint) == "" {
+		return nil, fmt.Errorf("eks: cluster %q has no endpoint", name)
+	}
+	token, err := p.token(ctx, name)
+	if err != nil {
+		return nil, fmt.Errorf("eks: a token for cluster %q: %w", name, err)
+	}
+	cfg := clientcmdapi.NewConfig()
+	cfg.Clusters[name] = &clientcmdapi.Cluster{Server: aws.ToString(c.Endpoint), CertificateAuthorityData: ca}
+	cfg.AuthInfos[name] = &clientcmdapi.AuthInfo{Token: token}
+	cfg.Contexts[name] = &clientcmdapi.Context{Cluster: name, AuthInfo: name}
+	cfg.CurrentContext = name
+	return clientcmd.Write(*cfg)
+}
+
+// connect reads a cluster: its EKS description, a kubeconfig and what it
+// offers.
+func (p *provider) connect(ctx context.Context, ref cluster.Ref) (*cluster.Info, *ekstypes.Cluster, []byte, error) {
+	c, err := p.describe(ctx, ref)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	kc, err := p.kubeconfig(ctx, c)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	kcs, _, err := kube.Client(kc, Name())
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	id, err := kube.ID(ctx, kcs)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("eks: cluster %q: %w", ref.Name, err)
+	}
+	caps, err := kube.Discover(ctx, kcs)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("eks: cluster %q: %w", ref.Name, err)
+	}
+	// EKS gives a LoadBalancer Service an address: through the AWS Load
+	// Balancer Controller when it runs, else the cloud provider.
+	caps.LoadBalancer = cluster.LoadBalancerProvided
+	if caps.NodeGroups, err = p.nodeGroups(ctx, ref.Name); err != nil {
+		return nil, nil, nil, err
+	}
+	agent, err := p.hasPodIdentityAgent(ctx, ref.Name)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if agent {
+		// EKS's own admission adds the identity, and admits a pod without
+		// it when that is unavailable.
+		caps.WorkloadIdentity = &cluster.WorkloadIdentity{
+			Request: cluster.IdentityByAssociation, FailMode: cluster.FailOpen,
+		}
+	}
+	info := &cluster.Info{Ref: ref, Provider: Name(), ID: id, Capabilities: caps}
+	return info, c, kc, nil
+}
+
+// nodeGroups are the cluster's managed node groups, as EKS labels and
+// taints their nodes.
+func (p *provider) nodeGroups(ctx context.Context, name string) ([]cluster.NodeGroup, error) {
+	var names []string
+	in := &awseks.ListNodegroupsInput{ClusterName: aws.String(name)}
+	for {
+		out, err := p.api.ListNodegroups(ctx, in)
+		if err != nil {
+			return nil, fmt.Errorf("eks: listing node groups of %q: %w", name, err)
+		}
+		names = append(names, out.Nodegroups...)
+		if aws.ToString(out.NextToken) == "" {
+			break
+		}
+		in.NextToken = out.NextToken
+	}
+	slices.Sort(names)
+	groups := make([]cluster.NodeGroup, 0, len(names))
+	for _, n := range names {
+		out, err := p.api.DescribeNodegroup(ctx, &awseks.DescribeNodegroupInput{
+			ClusterName: aws.String(name), NodegroupName: aws.String(n),
+		})
+		if err != nil {
+			return nil, fmt.Errorf("eks: describing node group %q of %q: %w", n, name, err)
+		}
+		g := cluster.NodeGroup{Name: n, Labels: map[string]string{"eks.amazonaws.com/nodegroup": n}}
+		if ng := out.Nodegroup; ng != nil {
+			for _, t := range ng.Taints {
+				g.Taints = append(g.Taints, taint(t))
+			}
+		}
+		groups = append(groups, g)
+	}
+	return groups, nil
+}
+
+// taint is an EKS taint as "key[=value]:Effect".
+func taint(t ekstypes.Taint) string {
+	effect := map[ekstypes.TaintEffect]string{
+		ekstypes.TaintEffectNoSchedule:       "NoSchedule",
+		ekstypes.TaintEffectNoExecute:        "NoExecute",
+		ekstypes.TaintEffectPreferNoSchedule: "PreferNoSchedule",
+	}[t.Effect]
+	kv := aws.ToString(t.Key)
+	if v := aws.ToString(t.Value); v != "" {
+		kv += "=" + v
+	}
+	return kv + ":" + effect
+}
+
+// hasPodIdentityAgent reports whether the cluster runs EKS's Pod Identity
+// agent add-on.
+func (p *provider) hasPodIdentityAgent(ctx context.Context, name string) (bool, error) {
+	out, err := p.api.DescribeAddon(ctx, &awseks.DescribeAddonInput{
+		ClusterName: aws.String(name), AddonName: aws.String(podIdentityAgent),
+	})
+	var nf *ekstypes.ResourceNotFoundException
+	switch {
+	case errors.As(err, &nf):
+		return false, nil
+	case err != nil:
+		return false, fmt.Errorf("eks: looking for %s on %q: %w", podIdentityAgent, name, err)
+	}
+	return out.Addon != nil && out.Addon.Status != ekstypes.AddonStatusCreateFailed &&
+		out.Addon.Status != ekstypes.AddonStatusDeleting, nil
+}
+
+// Lookup returns the cluster, or a *cluster.NotFoundError.
+func (p *provider) Lookup(ctx context.Context, ref cluster.Ref) (*cluster.Info, error) {
+	info, _, _, err := p.connect(ctx, ref)
+	return info, err
+}
+
+// Ensure returns the cluster when it exists; it cannot create one.
+func (p *provider) Ensure(ctx context.Context, req cluster.Request) (*cluster.Info, error) {
+	info, err := p.Lookup(ctx, req.Ref)
+	if errors.Is(err, cluster.ErrNotFound) {
+		return nil, &cluster.UnsupportedError{Provider: Name(), Op: "creating a cluster"}
+	}
+	return info, err
+}
+
+// Delete refuses every cluster: none was created by this provider. A
+// missing cluster is not an error.
+func (p *provider) Delete(ctx context.Context, ref cluster.Ref) error {
+	_, err := p.describe(ctx, ref)
+	if errors.Is(err, cluster.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return &cluster.NotOwnedError{Provider: Name(), Ref: ref}
+}
+
+// Open connects to the cluster. The session's kubeconfig is minted anew,
+// with a new token, each time it is asked for.
+func (p *provider) Open(ctx context.Context, ref cluster.Ref) (cluster.Session, error) {
+	info, c, kc, err := p.connect(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	cl := engine.Cluster{Provider: Name(), Name: ref.Name, ID: info.ID}
+	return session.New(cl, kc, info.Capabilities, session.WithKubeconfigFunc(func(ctx context.Context) ([]byte, error) {
+		return p.kubeconfig(ctx, c)
+	})), nil
+}
+
+// Describe adds the server, version and nodes to Lookup's answer, with the
+// cluster's ARN and platform version.
+func (p *provider) Describe(ctx context.Context, ref cluster.Ref) (*cluster.Description, error) {
+	info, c, kc, err := p.connect(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	kcs, cfg, err := kube.Client(kc, Name())
+	if err != nil {
+		return nil, err
+	}
+	d := &cluster.Description{Info: *info}
+	if err := kube.Describe(ctx, kcs, cfg, d); err != nil {
+		return nil, fmt.Errorf("eks: cluster %q: %w", ref.Name, err)
+	}
+	d.Details = []cluster.Detail{
+		{Name: "arn", Value: aws.ToString(c.Arn)},
+		{Name: "region", Value: p.opts.Region},
+		{Name: "platform version", Value: aws.ToString(c.PlatformVersion)},
+	}
+	return d, nil
+}

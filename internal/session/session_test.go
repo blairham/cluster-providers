@@ -4,6 +4,7 @@
 package session_test
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -50,5 +51,29 @@ func TestCloseReleasesInReverseThenTheHostOnce(t *testing.T) {
 	}
 	if got := strings.Join(order, ","); got != "second,first,host" {
 		t.Errorf("released %q, want second,first,host, each once", got)
+	}
+}
+
+// With a mint, every Kubeconfig call is a new one: a short-lived token is
+// fresh each time it is handed out, and minting's error is returned.
+func TestAMintedKubeconfigIsNewEachCall(t *testing.T) {
+	n := 0
+	boom := errors.New("no credentials")
+	s := session.New(engine.Cluster{Name: "c"}, []byte("stale"), cluster.Capabilities{},
+		session.WithKubeconfigFunc(func(context.Context) ([]byte, error) {
+			n++
+			if n == 3 {
+				return nil, boom
+			}
+			return []byte(strings.Repeat("t", n)), nil
+		}))
+	for want := range []string{"t", "tt"} {
+		got, err := s.Kubeconfig(t.Context())
+		if err != nil || string(got) != strings.Repeat("t", want+1) {
+			t.Errorf("call %d: %q, %v", want+1, got, err)
+		}
+	}
+	if _, err := s.Kubeconfig(t.Context()); !errors.Is(err, boom) {
+		t.Errorf("a failed mint: %v, want its error", err)
 	}
 }

@@ -6,7 +6,7 @@ Guidance for AI coding agents working in this repo. `CLAUDE.md` imports it.
 
 One contract for making, finding and connecting to Kubernetes clusters. Providers register
 in-process, `database/sql`-driver style, and are chosen at run time by name from a backend or a
-flag. Built in: `existing`, `kind`, `k3s` and the layered `vcluster`; add-ons (Chaos Mesh, Prometheus,
+flag. Built in: `existing`, `kind`, `k3s`, `eks` (attach only) and the layered `vcluster`; add-ons (Chaos Mesh, Prometheus,
 service stand-ins) install on any provider's cluster; a conformance suite every provider runs
 against itself. Module `github.com/blairham/cluster-providers`, Go 1.27. Sessions satisfy
 `github.com/blairham/stack-spec`'s `engine.Session`.
@@ -36,10 +36,11 @@ decisions).
 | `chart/` | own | renders a vendored Helm chart to objects; no releases, no fetching |
 | `vcluster/` | own | the layered provider and its `Exposure` |
 | `k3s/` | own | provider for k3s clusters, one server in one docker container, through the docker Engine API |
+| `eks/` | own | provider for EKS clusters that exist, attach only, through the AWS SDK; grants are Pod Identity associations |
 | `addons/chaosmesh/` | own | the Chaos Mesh add-on, from its vendored chart |
 
-The modules other than the main one carry what the main one must not: the Helm SDK, or (`k3s`) the
-docker Engine API client. Each sub-module requires the main module at
+The modules other than the main one carry what the main one must not: the Helm SDK, (`k3s`) the
+docker Engine API client, or (`eks`) the AWS SDK. Each sub-module requires the main module at
 a tagged release and replaces it with `../` for development in this repository; the `require` line
 must name a release that has what it uses before the sub-module is released.
 
@@ -70,6 +71,11 @@ must name a release that has what it uses before the sub-module is released.
   kubeconfig whose user runs an exec credential plugin, and client-go runs it with the embedding
   program's environment plus the entry's own env. Refusing such kubeconfigs would make `existing`
   unusable with most hosted clusters. No other package may depart from the rules.
+- **`eks` never loads AWS configuration.** The SDK's loader reads the environment and the home
+  directory, so the caller passes an `aws.Config` (`eks.New`), or the program registering the driver
+  passes a `LoadConfig` (`eks.Driver`) that may read them; the library itself does not. Its tokens
+  are presigned STS requests made in-process, and its sessions mint a new kubeconfig per
+  `Kubeconfig` call (`session.WithKubeconfigFunc`), since a token lasts minutes.
 - **Add-ons are cloud-neutral.** The service stand-ins are plain Redis and Kafka at stable
   in-cluster names; mapping them to a cloud's names belongs to a cloud-specific add-on bundle that
   builds on them, not here.
@@ -106,6 +112,7 @@ must name a release that has what it uses before the sub-module is released.
   home directory: files a test reads or writes live under `t.TempDir()`, and `t.Setenv` points
   `HOME` and `KUBECONFIG` at it, so a stray read is caught rather than served.
 - Real-cluster tests run in CI only; pull requests run on kind and k3s only (both in the runner's
-  docker, in the `Real kind cluster` job).
+  docker, in the `Real kind cluster` job). `eks` runs against a real EKS cluster in `eks.yml`, on a manual or
+  nightly trigger only, once the repository's variables name the cluster and an OIDC role.
 - New functionality comes with tests in the same pull request; a bug fix with the test that would
   have caught it.
