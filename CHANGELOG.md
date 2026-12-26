@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/blairham/cluster-providers/compare/v0.2.0...v0.3.0) (2026-12-26)
+
+
+### Added
+
+* **vcluster:** chart values from the caller, applied again when they change ([#35](https://github.com/blairham/cluster-providers/issues/35)) ([d2e21db](https://github.com/blairham/cluster-providers/commit/d2e21dbadffa2defc1d1448b98f5912f5da4af6d))
+
 ## [0.2.0](https://github.com/blairham/cluster-providers/compare/v0.1.1...v0.2.0) (2026-12-26)
 
 
