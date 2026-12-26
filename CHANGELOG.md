@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0](https://github.com/blairham/cluster-providers/compare/v0.1.1...v0.2.0) (2026-12-26)
+
+
+### Added
+
+* **cluster:** node access, kind mounts and add-on outputs ([#33](https://github.com/blairham/cluster-providers/issues/33)) ([14d646b](https://github.com/blairham/cluster-providers/commit/14d646bd7787b8ab273733128b86f4e34cd65906))
+
 ## [0.1.1](https://github.com/blairham/cluster-providers/compare/v0.1.0...v0.1.1) (2026-12-26)
 
 
