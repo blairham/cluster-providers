@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -41,7 +42,15 @@ func TestRealCluster(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("KUBECONFIG", userKC)
 
-	p, err := kind.New(kind.Options{}, cluster.Settings{Owner: "conformance", StateDir: t.TempDir()})
+	// A host directory every node mounts, with a file in it to find there.
+	shared := t.TempDir()
+	if err := os.WriteFile(filepath.Join(shared, "probe"), []byte("mounted"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p, err := kind.New(
+		kind.Options{Mounts: []kind.Mount{{HostPath: shared}}},
+		cluster.Settings{Owner: "conformance", StateDir: t.TempDir()},
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,6 +84,21 @@ func TestRealCluster(t *testing.T) {
 	}
 	if _, xerr := c.Discovery().ServerVersion(); xerr != nil {
 		t.Errorf("reaching the cluster: %v", xerr)
+	}
+	// The session names the node containers, and each mounts the directory.
+	na, ok := sess.(cluster.NodeAccess)
+	if !ok {
+		t.Fatal("a kind session offers no NodeAccess")
+	}
+	n, err := na.Nodes(t.Context())
+	if err != nil || len(n.Names) == 0 {
+		t.Fatalf("Nodes = %+v, %v", n, err)
+	}
+	for _, node := range n.Names {
+		out, xerr := exec.CommandContext(t.Context(), n.Runtime, "exec", node, "cat", filepath.Join(shared, "probe")).Output()
+		if xerr != nil || string(out) != "mounted" {
+			t.Errorf("node %s reads %q, %v from the mounted directory", node, out, xerr)
+		}
 	}
 	if xerr := sess.Close(); xerr != nil {
 		t.Error(xerr)
