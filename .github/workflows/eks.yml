@@ -1,0 +1,52 @@
+name: EKS
+
+# The eks provider's conformance suite against a real EKS cluster, which
+# must already exist: the provider only attaches. Never on a pull request.
+# It runs only once the repository names the cluster and a role to assume
+# through GitHub's OIDC provider (variables EKS_CLUSTER, EKS_REGION and
+# EKS_CONFORMANCE_ROLE_ARN; EKS_GRANT_ROLE adds the grant checks).
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '41 4 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: eks
+  cancel-in-progress: false
+
+jobs:
+  conformance:
+    name: Conformance on EKS
+    if: vars.EKS_CONFORMANCE_ROLE_ARN != '' && vars.EKS_CLUSTER != '' && vars.EKS_REGION != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: eks/go.mod
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.EKS_CONFORMANCE_ROLE_ARN }}
+          aws-region: ${{ vars.EKS_REGION }}
+      # The test skips without CLUSTER_PROVIDERS_REAL_EKS, and a skip exits
+      # 0, so the step requires the PASS line.
+      - name: Run the conformance suite
+        working-directory: eks
+        env:
+          CLUSTER_PROVIDERS_REAL_EKS: '1'
+          EKS_CLUSTER: ${{ vars.EKS_CLUSTER }}
+          EKS_REGION: ${{ vars.EKS_REGION }}
+          EKS_GRANT_ROLE: ${{ vars.EKS_GRANT_ROLE }}
+        run: |
+          set -euo pipefail
+          go test -race -count=1 -run '^TestRealConformance$' -v ./... 2>&1 | tee "$RUNNER_TEMP/eks.log"
+          grep -q '^--- PASS: TestRealConformance ' "$RUNNER_TEMP/eks.log"

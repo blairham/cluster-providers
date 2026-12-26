@@ -24,6 +24,7 @@ type Session struct {
 	closeErr   error
 	cl         engine.Cluster
 	kubeconfig []byte
+	mint       func(context.Context) ([]byte, error)
 	closers    []func() error
 	caps       cluster.Capabilities
 	once       sync.Once
@@ -35,6 +36,13 @@ type Option func(*Session)
 // WithHost makes the session layered on host, which it then owns.
 func WithHost(host cluster.Session, names cluster.NameMap) Option {
 	return func(s *Session) { s.host, s.names = host, names }
+}
+
+// WithKubeconfigFunc makes each Kubeconfig call mint a new kubeconfig with
+// mint, in place of the one New was given: for a cluster whose credentials
+// expire, such as a short-lived token.
+func WithKubeconfigFunc(mint func(context.Context) ([]byte, error)) Option {
+	return func(s *Session) { s.mint = mint }
 }
 
 // WithCloser adds something to release on Close, released in reverse order.
@@ -55,7 +63,10 @@ func New(cl engine.Cluster, kubeconfig []byte, caps cluster.Capabilities, opts .
 func (s *Session) Cluster() engine.Cluster { return s.cl }
 
 // Kubeconfig returns a copy of the session's kubeconfig.
-func (s *Session) Kubeconfig(context.Context) ([]byte, error) {
+func (s *Session) Kubeconfig(ctx context.Context) ([]byte, error) {
+	if s.mint != nil {
+		return s.mint(ctx)
+	}
 	return slices.Clone(s.kubeconfig), nil
 }
 
