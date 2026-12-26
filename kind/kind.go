@@ -69,6 +69,20 @@ type Options struct {
 	Runtime string `yaml:"runtime" long:"runtime" value-name:"NAME" description:"container runtime: docker or podman"`
 	// Workers is how many worker nodes beside the control plane.
 	Workers int `yaml:"workers" long:"workers" value-name:"N" description:"worker nodes beside the control plane"`
+	// Mounts are host directories every node mounts, for workloads that
+	// mount a host path. They are fixed when the cluster is made: an
+	// existing cluster keeps the mounts it was made with.
+	Mounts []Mount `yaml:"mounts"`
+}
+
+// Mount is a host directory a node mounts.
+type Mount struct {
+	// HostPath is the directory on this machine; it must be absolute.
+	HostPath string `yaml:"hostPath"`
+	// ContainerPath is where the node mounts it; empty means HostPath, so
+	// a host path means the same on the node.
+	ContainerPath string `yaml:"containerPath"`
+	ReadOnly      bool   `yaml:"readOnly"`
 }
 
 // readyTimeout bounds how long create waits for the control plane.
@@ -107,6 +121,14 @@ func New(o Options, s cluster.Settings) (cluster.Provider, error) {
 	}
 	if o.Workers < 0 {
 		problems = append(problems, fmt.Sprintf("workers: %d is negative", o.Workers))
+	}
+	for i, m := range o.Mounts {
+		if !filepath.IsAbs(m.HostPath) {
+			problems = append(problems, fmt.Sprintf("mounts[%d].hostPath: %q is not an absolute path", i, m.HostPath))
+		}
+		if m.ContainerPath != "" && !filepath.IsAbs(m.ContainerPath) {
+			problems = append(problems, fmt.Sprintf("mounts[%d].containerPath: %q is not an absolute path", i, m.ContainerPath))
+		}
 	}
 	switch {
 	case s.StateDir == "":
@@ -281,7 +303,7 @@ func (p *provider) claim(ctx context.Context, req cluster.Request) (*cluster.Inf
 
 // config is the cluster to create.
 func (p *provider) config() createConfig {
-	return createConfig{NodeImage: p.opts.NodeImage, Workers: p.opts.Workers}
+	return createConfig{NodeImage: p.opts.NodeImage, Workers: p.opts.Workers, Mounts: p.opts.Mounts}
 }
 
 // Delete removes the cluster when this caller's record is on it, and the
@@ -327,8 +349,33 @@ func (p *provider) Open(ctx context.Context, ref cluster.Ref) (cluster.Session, 
 	if err != nil {
 		return nil, err
 	}
-	return session.New(engine.Cluster{Provider: Name(), Name: ref.Name, ID: info.ID}, kc, info.Capabilities), nil
+	s := session.New(engine.Cluster{Provider: Name(), Name: ref.Name, ID: info.ID}, kc, info.Capabilities)
+	return &nodeSession{Session: s, p: p, name: ref.Name}, nil
 }
+
+// nodeSession is a kind cluster's session: its nodes are containers on this
+// machine, which it names (cluster.NodeAccess).
+type nodeSession struct {
+	*session.Session
+	p    *provider
+	name string
+}
+
+// Nodes implements cluster.NodeAccess.
+func (s *nodeSession) Nodes(context.Context) (*cluster.Nodes, error) {
+	names, err := s.p.b.ListNodes(s.name)
+	if err != nil {
+		return nil, fmt.Errorf("kind: listing the nodes of %q: %w", s.name, err)
+	}
+	runtime := s.p.opts.Runtime
+	if runtime == "" {
+		runtime = RuntimeDocker
+	}
+	return &cluster.Nodes{Runtime: runtime, Network: nodeNetwork, Names: names}, nil
+}
+
+// nodeNetwork is the network the kind library puts nodes on.
+const nodeNetwork = "kind"
 
 // Describe adds the server, version, nodes and runtime.
 func (p *provider) Describe(ctx context.Context, ref cluster.Ref) (*cluster.Description, error) {

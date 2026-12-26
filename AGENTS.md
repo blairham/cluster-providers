@@ -26,11 +26,11 @@ decisions).
 
 | Path | Module | What it is |
 | --- | --- | --- |
-| `cluster/` | main | the contract: `Provider`, `Session`, `Capabilities`, grants, typed errors, `Driver` and `Registry` |
+| `cluster/` | main | the contract: `Provider`, `Session`, `Capabilities`, grants, typed errors, `Driver` and `Registry`; `NodeAccess`, the optional session interface naming a local cluster's node containers |
 | `existing/` | main | provider for a kubeconfig context the caller names |
-| `kind/` | main | provider for kind clusters, through the kind Go library |
+| `kind/` | main | provider for kind clusters, through the kind Go library; `Options.Mounts` are host directories every node mounts, and its sessions offer `NodeAccess` |
 | `slot/` | main | the Lease-per-slot claim primitive |
-| `addon/` | main | the add-on interface |
+| `addon/` | main | the add-on interface; `Outputter`, the optional interface for the values and stand-in services an add-on offers |
 | `addons/prometheus/`, `addons/standins/` | main | add-ons with plain manifests |
 | `conformance/` | main | the suite every provider runs against itself |
 | `chart/` | own | renders a vendored Helm chart to objects; no releases, no fetching |

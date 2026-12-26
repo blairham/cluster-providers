@@ -56,6 +56,10 @@ func (f *fakeBackend) Create(name string, c createConfig, kubeconfigPath string)
 	return nil
 }
 
+func (f *fakeBackend) ListNodes(name string) ([]string, error) {
+	return []string{name + "-control-plane", name + "-worker"}, nil
+}
+
 func (f *fakeBackend) Delete(name, _ string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -82,6 +86,8 @@ func TestNewChecksOptionsAndSettings(t *testing.T) {
 	}{
 		{Options{Runtime: "lxc"}, cluster.Settings{Owner: "me", StateDir: dir}},
 		{Options{Workers: -1}, cluster.Settings{Owner: "me", StateDir: dir}},
+		{Options{Mounts: []Mount{{HostPath: "relative"}}}, cluster.Settings{Owner: "me", StateDir: dir}},
+		{Options{Mounts: []Mount{{HostPath: "/src", ContainerPath: "src"}}}, cluster.Settings{Owner: "me", StateDir: dir}},
 		{Options{}, cluster.Settings{Owner: "me"}},
 		{Options{}, cluster.Settings{Owner: "me", StateDir: "relative"}},
 	}
@@ -256,5 +262,52 @@ func TestOpenAndDescribe(t *testing.T) {
 	}
 	if d.Version != "v1.33.0" || len(d.Nodes) != 2 || d.Details[0].Value != "docker" {
 		t.Errorf("description = %+v", d)
+	}
+}
+
+// A kind session names its node containers (cluster.NodeAccess), so a
+// consumer can load images into them or run a container beside them.
+func TestSessionNamesItsNodes(t *testing.T) {
+	p, _ := setup(t)
+	if _, err := p.Ensure(t.Context(), cluster.Request{Ref: cluster.Ref{Name: "dev"}}); err != nil {
+		t.Fatal(err)
+	}
+	sess, err := p.Open(t.Context(), cluster.Ref{Name: "dev"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sess.Close() }()
+	na, ok := sess.(cluster.NodeAccess)
+	if !ok {
+		t.Fatal("a kind session offers no NodeAccess")
+	}
+	n, err := na.Nodes(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n.Runtime != "docker" || n.Network != "kind" ||
+		!slices.Equal(n.Names, []string{"dev-control-plane", "dev-worker"}) {
+		t.Errorf("Nodes = %+v", n)
+	}
+}
+
+// Mounts reach the cluster the provider asks the kind library for, on
+// every node, a host path meaning the same on the node unless told
+// otherwise.
+func TestEnsureMountsHostDirectories(t *testing.T) {
+	p, b := setup(t)
+	p.opts.Mounts = []Mount{{HostPath: "/src"}, {HostPath: "/data", ContainerPath: "/mnt/data", ReadOnly: true}}
+	p.opts.Workers = 1
+	var got createConfig
+	b.onCreate = func(_ string, c createConfig, _ string) error { got = c; return nil }
+	if _, err := p.Ensure(t.Context(), cluster.Request{Ref: cluster.Ref{Name: "dev"}}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got.Mounts, p.opts.Mounts) {
+		t.Fatalf("created with mounts %+v", got.Mounts)
+	}
+	em := extraMounts(got.Mounts)
+	if len(em) != 2 || em[0].ContainerPath != "/src" || em[1].ContainerPath != "/mnt/data" || !em[1].Readonly {
+		t.Errorf("kind mounts = %+v", em)
 	}
 }

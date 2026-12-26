@@ -4,6 +4,8 @@
 package kind
 
 import (
+	"slices"
+
 	"sigs.k8s.io/kind/pkg/apis/config/v1alpha4"
 	kindcluster "sigs.k8s.io/kind/pkg/cluster"
 	"sigs.k8s.io/kind/pkg/log"
@@ -13,6 +15,7 @@ import (
 type createConfig struct {
 	NodeImage string
 	Workers   int
+	Mounts    []Mount
 }
 
 // backend is the part of the kind library the provider uses, so tests can
@@ -27,6 +30,9 @@ type backend interface {
 	Create(name string, c createConfig, kubeconfigPath string) error
 	// Delete removes the cluster and its entry from kubeconfigPath only.
 	Delete(name, kubeconfigPath string) error
+	// ListNodes returns the cluster's node containers, the control plane
+	// first, then the rest sorted.
+	ListNodes(name string) ([]string, error)
 }
 
 // library is the kind library, with the runtime named rather than detected
@@ -58,6 +64,9 @@ func (l library) Create(name string, c createConfig, kubeconfigPath string) erro
 	for range c.Workers {
 		cfg.Nodes = append(cfg.Nodes, v1alpha4.Node{Role: v1alpha4.WorkerRole})
 	}
+	for i := range cfg.Nodes {
+		cfg.Nodes[i].ExtraMounts = extraMounts(c.Mounts)
+	}
 	opts := []kindcluster.CreateOption{
 		kindcluster.CreateWithV1Alpha4Config(cfg),
 		kindcluster.CreateWithKubeconfigPath(kubeconfigPath),
@@ -72,3 +81,38 @@ func (l library) Create(name string, c createConfig, kubeconfigPath string) erro
 }
 
 func (l library) Delete(name, kubeconfigPath string) error { return l.p.Delete(name, kubeconfigPath) }
+
+// extraMounts are the mounts as the kind library takes them.
+func extraMounts(ms []Mount) []v1alpha4.Mount {
+	out := make([]v1alpha4.Mount, 0, len(ms))
+	for _, m := range ms {
+		to := m.ContainerPath
+		if to == "" {
+			to = m.HostPath
+		}
+		out = append(out, v1alpha4.Mount{HostPath: m.HostPath, ContainerPath: to, Readonly: m.ReadOnly})
+	}
+	return out
+}
+
+func (l library) ListNodes(name string) ([]string, error) {
+	ns, err := l.p.ListNodes(name)
+	if err != nil {
+		return nil, err
+	}
+	var control, workers []string
+	for _, n := range ns {
+		role, rerr := n.Role()
+		if rerr != nil {
+			return nil, rerr
+		}
+		if role == "control-plane" {
+			control = append(control, n.String())
+		} else {
+			workers = append(workers, n.String())
+		}
+	}
+	slices.Sort(control)
+	slices.Sort(workers)
+	return append(control, workers...), nil
+}
