@@ -34,7 +34,7 @@ decisions).
 | `addons/prometheus/`, `addons/standins/` | main | add-ons with plain manifests |
 | `conformance/` | main | the suite every provider runs against itself |
 | `chart/` | own | renders a vendored Helm chart to objects; no releases, no fetching |
-| `vcluster/` | own | the layered provider and its `Exposure` |
+| `vcluster/` | own | the layered provider, its `Exposure`, and `Options.Values` (chart values merged over its own; an owned virtual cluster is applied again when they change) |
 | `k3s/` | own | provider for k3s clusters, one server in one docker container, through the docker Engine API |
 | `eks/` | own | provider for EKS clusters that exist, attach only, through the AWS SDK; grants are Pod Identity associations |
 | `addons/chaosmesh/` | own | the Chaos Mesh add-on, from its vendored chart |
