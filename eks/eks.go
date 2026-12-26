@@ -18,14 +18,16 @@
 // association that carries it. Pod Identity reaches only pods on Linux EC2
 // nodes, never pods on Fargate, and needs its agent add-on unless the cluster
 // runs EKS Auto Mode. A cluster is said to offer workload identity, and Grant
-// accepts, only when both hold: the agent (or Auto Mode), and a Linux EC2 node
-// or a managed node group for a pod to land on.
+// accepts, only when both hold: the agent (or Auto Mode), and somewhere for a
+// pod to land on a Linux EC2 node: a node up now, a managed node group, or a
+// Karpenter NodePool that may make Linux nodes (either may have none up yet).
 //
-// [cluster.Capabilities.NodeGroups] are the managed node groups. Fargate
-// profiles are not among them, on purpose: a node group is placed by its nodes'
-// labels, while Fargate places a pod by its profile's namespace and pod-label
-// selectors, and a pod that targets Fargate nodes by label alone is never
-// scheduled.
+// [cluster.Capabilities.NodeGroups] are the managed node groups, then the
+// Karpenter NodePools, by the label Karpenter puts on their nodes; a NodePool
+// named like a managed node group is left out. Fargate profiles are not among
+// them, on purpose: a node group is placed by its nodes' labels, while Fargate
+// places a pod by its profile's namespace and pod-label selectors, and a pod
+// that targets Fargate nodes by label alone is never scheduled.
 //
 // The library never touches the process: it never loads AWS configuration
 // itself, since the SDK's loader reads the environment and the home
@@ -261,7 +263,7 @@ func (p *provider) connect(ctx context.Context, ref cluster.Ref) (*cluster.Info,
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	kcs, _, err := kube.Client(kc, Name())
+	kcs, cfg, err := kube.Client(kc, Name())
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -276,10 +278,23 @@ func (p *provider) connect(ctx context.Context, ref cluster.Ref) (*cluster.Info,
 	// EKS gives a LoadBalancer Service an address: through the AWS Load
 	// Balancer Controller when it runs, else the cloud provider.
 	caps.LoadBalancer = cluster.LoadBalancerProvided
-	if caps.NodeGroups, err = p.nodeGroups(ctx, ref.Name); err != nil {
+	managed, err := p.nodeGroups(ctx, ref.Name)
+	if err != nil {
 		return nil, nil, nil, err
 	}
-	identity, err := p.offersIdentity(ctx, c, kcs, len(caps.NodeGroups) > 0)
+	pools, poolsMakeLinux, err := nodePools(ctx, cfg, ref.Name)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	// A NodePool named like a managed node group is left out: a node
+	// group's name must be unique.
+	caps.NodeGroups = managed
+	for _, g := range pools {
+		if !slices.ContainsFunc(managed, func(m cluster.NodeGroup) bool { return m.Name == g.Name }) {
+			caps.NodeGroups = append(caps.NodeGroups, g)
+		}
+	}
+	identity, err := p.offersIdentity(ctx, c, kcs, len(managed) > 0 || poolsMakeLinux)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -350,9 +365,10 @@ const computeTypeLabel = "eks.amazonaws.com/compute-type"
 
 // offersIdentity reports whether a pod can get a Pod Identity on the
 // cluster: the agent runs (or Auto Mode provides it), and some pod can land
-// on a Linux EC2 node. Auto Mode makes its nodes on demand, and a managed node
-// group may be scaled to zero, so either counts without a node in sight; else
-// a node must be Linux and neither Fargate nor hybrid.
+// on a Linux EC2 node. Auto Mode and Karpenter make nodes on demand, and a
+// managed node group may be scaled to zero, so capacity (a managed node group,
+// or a NodePool that may make Linux nodes) counts without a node in sight;
+// else a node must be Linux and neither Fargate nor hybrid.
 func (p *provider) offersIdentity(
 	ctx context.Context,
 	c *ekstypes.Cluster,

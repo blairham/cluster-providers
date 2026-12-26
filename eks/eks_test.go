@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"path/filepath"
 	"slices"
@@ -154,8 +155,9 @@ func setup(t *testing.T) (*provider, *fakeAPI, *int) {
 	return setupWith(t, "")
 }
 
-// setupWith is setup with the cluster's NodeList, when nodes is not empty.
-func setupWith(t *testing.T, nodes string) (*provider, *fakeAPI, *int) {
+// setupWith is setup with the cluster's NodeList, when nodes is not empty,
+// and more of the API server's answers.
+func setupWith(t *testing.T, nodes string, more ...kubetest.Routes) (*provider, *fakeAPI, *int) {
 	t.Helper()
 	stray := t.TempDir()
 	t.Setenv("HOME", stray)
@@ -165,6 +167,9 @@ func setupWith(t *testing.T, nodes string) (*provider, *fakeAPI, *int) {
 	routes := kubetest.DefaultRoutes("uid-eks")
 	if nodes != "" {
 		routes["/api/v1/nodes"] = nodes
+	}
+	for _, m := range more {
+		maps.Copy(routes, m)
 	}
 	srv := kubetest.Start(t, routes)
 	f := &fakeAPI{
@@ -506,5 +511,94 @@ func TestFargateProfilesAreNotNodeGroups(t *testing.T) {
 	info, err := p.Lookup(t.Context(), cluster.Ref{Name: "web"})
 	if err != nil || len(info.Capabilities.NodeGroups) != 0 {
 		t.Errorf("node groups = %+v, %v; want none", info.Capabilities.NodeGroups, err)
+	}
+}
+
+// pools answers the API server's NodePool list with the given NodePools, as
+// JSON objects.
+func pools(items ...string) kubetest.Routes {
+	return kubetest.Routes{
+		"/apis/karpenter.sh/v1/nodepools": `{"kind":"NodePoolList","apiVersion":"karpenter.sh/v1","items":[` +
+			strings.Join(items, ",") + `]}`,
+	}
+}
+
+// pool is a NodePool with the given spec.template.spec, as JSON.
+func pool(name, spec string) string {
+	return `{"apiVersion":"karpenter.sh/v1","kind":"NodePool","metadata":{"name":"` + name +
+		`"},"spec":{"template":{"spec":` + spec + `}}}`
+}
+
+// Karpenter's NodePools are node groups, placed by the label Karpenter puts
+// on their nodes, with the taints their nodes carry; a pool named like a
+// managed node group is left out, since names are unique.
+func TestKarpenterNodePoolsAreNodeGroups(t *testing.T) {
+	p, _, _ := setupWith(t, "", pools(
+		pool(
+			"batch",
+			`{"taints":[{"key":"example.dev/plane","value":"batch","effect":"NoSchedule"},{"key":"spot","effect":"NoExecute"}]}`,
+		),
+		pool("general", `{}`),
+		pool("ng", `{}`),
+	))
+	info, err := p.Lookup(t.Context(), cluster.Ref{Name: "web"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := info.Capabilities.Validate(); err != nil {
+		t.Errorf("Validate: %v", err)
+	}
+	names := make([]string, 0, len(info.Capabilities.NodeGroups))
+	for _, g := range info.Capabilities.NodeGroups {
+		names = append(names, g.Name)
+	}
+	// The fake has managed node groups general and gpu; the NodePool
+	// named general is left out.
+	if want := []string{"general", "gpu", "batch", "ng"}; !slices.Equal(names, want) {
+		t.Fatalf("node groups %v, want %v", names, want)
+	}
+	if l := info.Capabilities.NodeGroups[0].Labels; l["eks.amazonaws.com/nodegroup"] != "general" {
+		t.Errorf("general is not the managed node group: labels %v", l)
+	}
+	batch := info.Capabilities.NodeGroups[2]
+	if batch.Labels[nodePoolLabel] != "batch" {
+		t.Errorf("batch's labels %v, want %s=batch", batch.Labels, nodePoolLabel)
+	}
+	if want := []string{"example.dev/plane=batch:NoSchedule", "spot:NoExecute"}; !slices.Equal(batch.Taints, want) {
+		t.Errorf("batch's taints %v, want %v", batch.Taints, want)
+	}
+}
+
+// A Karpenter NodePool that may make Linux nodes is enough for workload
+// identity even with no node up, as a managed node group is: Karpenter
+// launches one for the pod. A Windows-only pool is not.
+func TestKarpenterPoolsOfferIdentityWithNoNodes(t *testing.T) {
+	g := cluster.Grant{Namespace: "default", ServiceAccount: "app", Role: "arn:aws:iam::000000000000:role/app"}
+	for _, tc := range []struct {
+		name string
+		spec string
+		want bool
+	}{
+		{name: "an unrestricted pool", spec: `{}`, want: true},
+		{name: "a Linux pool", spec: `{"requirements":[{"key":"kubernetes.io/os","operator":"In","values":["linux"]}]}`, want: true},
+		{name: "a Windows pool", spec: `{"requirements":[{"key":"kubernetes.io/os","operator":"In","values":["windows"]}]}`},
+		{name: "a pool that is not Linux", spec: `{"requirements":[{"key":"kubernetes.io/os","operator":"NotIn","values":["linux"]}]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, f, _ := setupWith(t, nodeList("fargate"), pools(pool("general", tc.spec)))
+			f.nodeGroups = map[string][]ekstypes.Taint{}
+			f.agent = true
+			info, err := p.Lookup(t.Context(), cluster.Ref{Name: "web"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := info.Capabilities.WorkloadIdentity != nil; got != tc.want {
+				t.Errorf("workload identity offered: %v, want %v", got, tc.want)
+			}
+			err = p.Grant(t.Context(), cluster.Ref{Name: "web"}, g)
+			if tc.want != (err == nil) {
+				t.Errorf("Grant: %v, want an error %v", err, !tc.want)
+			}
+		})
 	}
 }
