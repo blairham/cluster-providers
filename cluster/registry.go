@@ -30,6 +30,16 @@ type Driver interface {
 	Open(ctx context.Context, options any, s Settings) (Provider, error)
 }
 
+// LayeredDriver makes providers of clusters that run inside a host cluster,
+// such as virtual clusters. Its Open, without a host, is an [*OptionsError];
+// OpenOn makes a provider whose clusters live on the cluster hostRef of
+// host. The host provider is used to open sessions to the host and to grant
+// roles on it, never to create or delete the host cluster.
+type LayeredDriver interface {
+	Driver
+	OpenOn(ctx context.Context, host Provider, hostRef Ref, options any, s Settings) (Provider, error)
+}
+
 // Settings are what every provider is given besides its own options: the
 // parts of the process a library may not reach for itself.
 type Settings struct {
@@ -60,6 +70,10 @@ func (s Settings) Validate() error {
 // ([Settings.Owner]) on what a provider or add-on creates, wherever the
 // thing it marks takes labels.
 func OwnerLabel() string { return "app.kubernetes.io/managed-by" }
+
+// VClusterLayer returns the name of the layered driver that serves a
+// backend's `vcluster:` layer.
+func VClusterLayer() string { return "vcluster" }
 
 // Registry holds drivers by name. The zero value is not usable; call
 // [NewRegistry]. A Registry is safe for concurrent use.
@@ -121,10 +135,46 @@ func (r *Registry) Open(ctx context.Context, name string, options any, s Setting
 	if verr := s.Validate(); verr != nil {
 		return nil, fmt.Errorf("cluster provider %q: %w", name, verr)
 	}
-	want := d.Options()
+	options, err = checkOptions(name, d.Options(), options)
+	if err != nil {
+		return nil, err
+	}
+	return opened(name)(d.Open(ctx, options, s))
+}
+
+// OpenOn is Open for a [LayeredDriver]: it opens the provider registered
+// under name on the cluster hostRef of host. A driver that is not layered,
+// and a nil host, are [*OptionsError]s.
+func (r *Registry) OpenOn(
+	ctx context.Context, name string, host Provider, hostRef Ref, options any, s Settings,
+) (Provider, error) {
+	d, err := r.Driver(name)
+	if err != nil {
+		return nil, err
+	}
+	ld, ok := d.(LayeredDriver)
+	if !ok {
+		return nil, &OptionsError{Provider: name, Problems: []string{"the provider is not layered on a host"}}
+	}
+	if host == nil || (reflect.ValueOf(host).Kind() == reflect.Pointer && reflect.ValueOf(host).IsNil()) {
+		return nil, &OptionsError{Provider: name, Problems: []string{"no host provider"}}
+	}
+	if verr := s.Validate(); verr != nil {
+		return nil, fmt.Errorf("cluster provider %q: %w", name, verr)
+	}
+	options, err = checkOptions(name, d.Options(), options)
+	if err != nil {
+		return nil, err
+	}
+	return opened(name)(ld.OpenOn(ctx, host, hostRef, options, s))
+}
+
+// checkOptions returns the options to open with: want when options is nil,
+// otherwise options, which must be of want's type.
+func checkOptions(name string, want, options any) (any, error) {
 	switch {
 	case options == nil:
-		options = want
+		return want, nil
 	case want == nil:
 		return nil, &OptionsError{Provider: name, Problems: []string{"the provider takes no options"}}
 	case reflect.TypeOf(options) != reflect.TypeOf(want):
@@ -132,17 +182,23 @@ func (r *Registry) Open(ctx context.Context, name string, options any, s Setting
 			fmt.Sprintf("options are %T, want %T", options, want),
 		}}
 	}
-	p, err := d.Open(ctx, options, s)
-	if err != nil {
-		return nil, fmt.Errorf("cluster provider %q: %w", name, err)
+	return options, nil
+}
+
+// opened checks what a driver's Open returned for the provider name.
+func opened(name string) func(Provider, error) (Provider, error) {
+	return func(p Provider, err error) (Provider, error) {
+		if err != nil {
+			return nil, fmt.Errorf("cluster provider %q: %w", name, err)
+		}
+		if p == nil {
+			return nil, fmt.Errorf("cluster provider %q: driver returned no provider", name)
+		}
+		if got := p.Name(); got != name {
+			return nil, fmt.Errorf("cluster provider %q: driver returned a provider named %q", name, got)
+		}
+		return p, nil
 	}
-	if p == nil {
-		return nil, fmt.Errorf("cluster provider %q: driver returned no provider", name)
-	}
-	if got := p.Name(); got != name {
-		return nil, fmt.Errorf("cluster provider %q: driver returned a provider named %q", name, got)
-	}
-	return p, nil
 }
 
 // Names returns the registered names, sorted.
@@ -159,8 +215,10 @@ func (r *Registry) Names() []string {
 
 // AddTo registers every driver with a stack-spec backends registry as a
 // cluster provider, so backends.yaml and flags are checked against the same
-// names and options schemas. It adds every driver it can and reports every
-// one it could not.
+// names and options schemas. A [LayeredDriver] is not a backend's cluster
+// provider: the one named "vcluster" is registered as the options of the
+// backend's vcluster layer, and any other is left out. It adds every driver
+// it can and reports every one it could not.
 func (r *Registry) AddTo(b *backends.Registry) error {
 	var errs []error
 	for _, name := range r.Names() {
@@ -173,7 +231,14 @@ func (r *Registry) AddTo(b *backends.Registry) error {
 		if d.Options() != nil {
 			e.Options = d.Options
 		}
-		if err := b.AddProvider(e); err != nil {
+		add := b.AddProvider
+		if _, layered := d.(LayeredDriver); layered {
+			if name != VClusterLayer() {
+				continue
+			}
+			add = b.AddVCluster
+		}
+		if err := add(e); err != nil {
 			errs = append(errs, err)
 		}
 	}
