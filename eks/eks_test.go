@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awseks "github.com/aws/aws-sdk-go-v2/service/eks"
@@ -26,41 +27,156 @@ import (
 )
 
 // fakeAPI stands in for the EKS API: clusters by name, each served by one
-// fake API server.
+// fake API server. It keeps state: a cluster or node group that is CREATING
+// is ACTIVE from the next time it is described, and one that is DELETING is
+// gone from then, unless hold is set.
 type fakeAPI struct {
-	clusters   map[string]*ekstypes.Cluster
+	clusters map[string]*ekstypes.Cluster
+	// nodeGroups are web's node groups, with their taints.
 	nodeGroups map[string][]ekstypes.Taint
-	assocs     map[string]*ekstypes.PodIdentityAssociation
+	// groups are the node groups CreateNodegroup made, by "cluster/name".
+	groups map[string]*ekstypes.Nodegroup
+	assocs map[string]*ekstypes.PodIdentityAssociation
+	// server and ca are what a cluster CreateCluster makes answers with.
+	server, ca string
 	created    []*awseks.CreatePodIdentityAssociationInput
 	deleted    []string
+	// calls are the calls that change something, as "Op name".
+	calls []string
+	// clusterIns and groupIns are the inputs CreateCluster and
+	// CreateNodegroup were given.
+	clusterIns []*awseks.CreateClusterInput
+	groupIns   []*awseks.CreateNodegroupInput
 	agent      bool
+	hold       bool
 	mu         sync.Mutex
 }
 
 func notFound() error { return &ekstypes.ResourceNotFoundException{Message: aws.String("not found")} }
+
+func (f *fakeAPI) record(op, name string) {
+	f.calls = append(f.calls, op+" "+name)
+}
+
+// changed are the calls that changed something.
+func (f *fakeAPI) changed() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.calls)
+}
 
 func (f *fakeAPI) DescribeCluster(
 	_ context.Context,
 	in *awseks.DescribeClusterInput,
 	_ ...func(*awseks.Options),
 ) (*awseks.DescribeClusterOutput, error) {
-	c, ok := f.clusters[aws.ToString(in.Name)]
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	name := aws.ToString(in.Name)
+	c, ok := f.clusters[name]
 	if !ok {
 		return nil, notFound()
 	}
-	return &awseks.DescribeClusterOutput{Cluster: c}, nil
+	out := *c
+	if !f.hold {
+		switch c.Status {
+		case ekstypes.ClusterStatusCreating:
+			c.Status = ekstypes.ClusterStatusActive
+		case ekstypes.ClusterStatusDeleting:
+			delete(f.clusters, name)
+		}
+	}
+	return &awseks.DescribeClusterOutput{Cluster: &out}, nil
+}
+
+func (f *fakeAPI) CreateCluster(
+	_ context.Context,
+	in *awseks.CreateClusterInput,
+	_ ...func(*awseks.Options),
+) (*awseks.CreateClusterOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	name := aws.ToString(in.Name)
+	f.record("CreateCluster", name)
+	f.clusterIns = append(f.clusterIns, in)
+	if _, ok := f.clusters[name]; ok {
+		return nil, &ekstypes.ResourceInUseException{Message: aws.String("exists")}
+	}
+	version := aws.ToString(in.Version)
+	if version == "" {
+		version = "1.34"
+	}
+	f.clusters[name] = &ekstypes.Cluster{
+		Name: in.Name, Arn: aws.String("arn:aws:eks:us-east-1:000000000000:cluster/" + name),
+		Endpoint: aws.String(f.server), Status: ekstypes.ClusterStatusCreating,
+		CertificateAuthority: &ekstypes.Certificate{Data: aws.String(f.ca)},
+		PlatformVersion:      aws.String("eks.1"), Version: aws.String(version), Tags: maps.Clone(in.Tags),
+	}
+	return &awseks.CreateClusterOutput{Cluster: f.clusters[name]}, nil
+}
+
+func (f *fakeAPI) DeleteCluster(
+	_ context.Context,
+	in *awseks.DeleteClusterInput,
+	_ ...func(*awseks.Options),
+) (*awseks.DeleteClusterOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	name := aws.ToString(in.Name)
+	f.record("DeleteCluster", name)
+	c, ok := f.clusters[name]
+	if !ok {
+		return nil, notFound()
+	}
+	if len(f.groupNames(name)) > 0 {
+		return nil, &ekstypes.ResourceInUseException{Message: aws.String("the cluster has node groups")}
+	}
+	c.Status = ekstypes.ClusterStatusDeleting
+	return &awseks.DeleteClusterOutput{}, nil
+}
+
+func (f *fakeAPI) TagResource(
+	_ context.Context,
+	in *awseks.TagResourceInput,
+	_ ...func(*awseks.Options),
+) (*awseks.TagResourceOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for name, c := range f.clusters {
+		if aws.ToString(c.Arn) == aws.ToString(in.ResourceArn) {
+			f.record("TagResource", name)
+			if c.Tags == nil {
+				c.Tags = map[string]string{}
+			}
+			maps.Copy(c.Tags, in.Tags)
+			return &awseks.TagResourceOutput{}, nil
+		}
+	}
+	return nil, notFound()
+}
+
+// groupNames are the cluster's node groups; f.mu is held.
+func (f *fakeAPI) groupNames(cluster string) []string {
+	var names []string
+	if cluster == "web" {
+		names = slices.Collect(maps.Keys(f.nodeGroups))
+	}
+	for key := range f.groups {
+		if c, n, _ := strings.Cut(key, "/"); c == cluster {
+			names = append(names, n)
+		}
+	}
+	return names
 }
 
 func (f *fakeAPI) ListNodegroups(
 	_ context.Context,
-	_ *awseks.ListNodegroupsInput,
+	in *awseks.ListNodegroupsInput,
 	_ ...func(*awseks.Options),
 ) (*awseks.ListNodegroupsOutput, error) {
-	names := make([]string, 0, len(f.nodeGroups))
-	for n := range f.nodeGroups {
-		names = append(names, n)
-	}
-	return &awseks.ListNodegroupsOutput{Nodegroups: names}, nil
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return &awseks.ListNodegroupsOutput{Nodegroups: f.groupNames(aws.ToString(in.ClusterName))}, nil
 }
 
 func (f *fakeAPI) DescribeNodegroup(
@@ -68,9 +184,77 @@ func (f *fakeAPI) DescribeNodegroup(
 	in *awseks.DescribeNodegroupInput,
 	_ ...func(*awseks.Options),
 ) (*awseks.DescribeNodegroupOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	key := aws.ToString(in.ClusterName) + "/" + aws.ToString(in.NodegroupName)
+	if g, ok := f.groups[key]; ok {
+		out := *g
+		if !f.hold {
+			switch g.Status {
+			case ekstypes.NodegroupStatusCreating:
+				g.Status = ekstypes.NodegroupStatusActive
+			case ekstypes.NodegroupStatusDeleting:
+				delete(f.groups, key)
+			}
+		}
+		return &awseks.DescribeNodegroupOutput{Nodegroup: &out}, nil
+	}
+	taints, ok := f.nodeGroups[aws.ToString(in.NodegroupName)]
+	if !ok || aws.ToString(in.ClusterName) != "web" {
+		return nil, notFound()
+	}
 	return &awseks.DescribeNodegroupOutput{Nodegroup: &ekstypes.Nodegroup{
-		NodegroupName: in.NodegroupName, Taints: f.nodeGroups[aws.ToString(in.NodegroupName)],
+		NodegroupName: in.NodegroupName, Taints: taints, Status: ekstypes.NodegroupStatusActive,
 	}}, nil
+}
+
+func (f *fakeAPI) CreateNodegroup(
+	_ context.Context,
+	in *awseks.CreateNodegroupInput,
+	_ ...func(*awseks.Options),
+) (*awseks.CreateNodegroupOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	key := aws.ToString(in.ClusterName) + "/" + aws.ToString(in.NodegroupName)
+	f.record("CreateNodegroup", key)
+	f.groupIns = append(f.groupIns, in)
+	f.groups[key] = &ekstypes.Nodegroup{
+		NodegroupName: in.NodegroupName, ClusterName: in.ClusterName, Taints: in.Taints,
+		Labels: in.Labels, Tags: in.Tags, Status: ekstypes.NodegroupStatusCreating,
+	}
+	return &awseks.CreateNodegroupOutput{Nodegroup: f.groups[key]}, nil
+}
+
+func (f *fakeAPI) DeleteNodegroup(
+	_ context.Context,
+	in *awseks.DeleteNodegroupInput,
+	_ ...func(*awseks.Options),
+) (*awseks.DeleteNodegroupOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	key := aws.ToString(in.ClusterName) + "/" + aws.ToString(in.NodegroupName)
+	f.record("DeleteNodegroup", key)
+	if g, ok := f.groups[key]; ok {
+		g.Status = ekstypes.NodegroupStatusDeleting
+		return &awseks.DeleteNodegroupOutput{}, nil
+	}
+	if _, ok := f.nodeGroups[aws.ToString(in.NodegroupName)]; ok && aws.ToString(in.ClusterName) == "web" {
+		delete(f.nodeGroups, aws.ToString(in.NodegroupName))
+		return &awseks.DeleteNodegroupOutput{}, nil
+	}
+	return nil, notFound()
+}
+
+func (f *fakeAPI) CreateAddon(
+	_ context.Context,
+	in *awseks.CreateAddonInput,
+	_ ...func(*awseks.Options),
+) (*awseks.CreateAddonOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("CreateAddon", aws.ToString(in.ClusterName)+"/"+aws.ToString(in.AddonName))
+	f.agent = true
+	return &awseks.CreateAddonOutput{}, nil
 }
 
 func (f *fakeAPI) DescribeAddon(
@@ -78,6 +262,8 @@ func (f *fakeAPI) DescribeAddon(
 	in *awseks.DescribeAddonInput,
 	_ ...func(*awseks.Options),
 ) (*awseks.DescribeAddonOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if !f.agent || aws.ToString(in.AddonName) != podIdentityAgent {
 		return nil, notFound()
 	}
@@ -173,6 +359,8 @@ func setupWith(t *testing.T, nodes string, more ...kubetest.Routes) (*provider, 
 	}
 	srv := kubetest.Start(t, routes)
 	f := &fakeAPI{
+		server: srv.URL, ca: base64.StdEncoding.EncodeToString(srv.CAPEM()),
+		groups: map[string]*ekstypes.Nodegroup{},
 		clusters: map[string]*ekstypes.Cluster{"web": {
 			Name: aws.String("web"), Arn: aws.String("arn:aws:eks:us-east-1:000000000000:cluster/web"),
 			Endpoint: aws.String(srv.URL), Status: ekstypes.ClusterStatusActive,
@@ -191,7 +379,9 @@ func setupWith(t *testing.T, nodes string, more ...kubetest.Routes) (*provider, 
 		n++
 		return fmt.Sprintf("token-%s-%d", name, n), nil
 	}
-	return newProvider(Options{Region: "us-east-1"}, cluster.Settings{Owner: "me"}, f, token), f, &n
+	p := newProvider(Options{Region: "us-east-1"}, cluster.Settings{Owner: "me"}, f, token)
+	p.poll = time.Millisecond
+	return p, f, &n
 }
 
 func TestOptionsAreChecked(t *testing.T) {

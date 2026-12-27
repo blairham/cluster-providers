@@ -1,10 +1,11 @@
 name: EKS
 
 # The eks provider's conformance suite against a real EKS cluster, which
-# must already exist: the provider only attaches. Never on a pull request.
-# It runs only once the repository names the cluster and a role to assume
-# through GitHub's OIDC provider (variables EKS_CLUSTER, EKS_REGION and
-# EKS_CONFORMANCE_ROLE_ARN; EKS_GRANT_ROLE adds the grant checks).
+# must already exist: without create, the provider only attaches. Never on a
+# pull request. It runs only once the repository names the cluster and a
+# role to assume through GitHub's OIDC provider (variables EKS_CLUSTER,
+# EKS_REGION and EKS_CONFORMANCE_ROLE_ARN; EKS_GRANT_ROLE adds the grant
+# checks). The create job below is a separate opt-in, off by default.
 on:
   workflow_dispatch:
   schedule:
@@ -50,3 +51,50 @@ jobs:
           set -euo pipefail
           go test -race -count=1 -run '^TestRealConformance$' -v ./... 2>&1 | tee "$RUNNER_TEMP/eks.log"
           grep -q '^--- PASS: TestRealConformance ' "$RUNNER_TEMP/eks.log"
+
+  # Creates a real EKS cluster with one node group, runs the suite on it and
+  # deletes it, so it spends money: it runs only when the repository opts in
+  # with the variable EKS_CREATE set to 'true', and names the cluster's role
+  # (EKS_CREATE_ROLE_ARN), its nodes' role (EKS_CREATE_NODE_ROLE_ARN) and
+  # two or more subnets, comma-separated (EKS_CREATE_SUBNETS). Off by
+  # default.
+  create:
+    name: Create and delete on EKS
+    if: >-
+      vars.EKS_CREATE == 'true' && vars.EKS_CONFORMANCE_ROLE_ARN != '' && vars.EKS_REGION != '' &&
+      vars.EKS_CREATE_ROLE_ARN != '' && vars.EKS_CREATE_NODE_ROLE_ARN != '' && vars.EKS_CREATE_SUBNETS != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: eks/go.mod
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.EKS_CONFORMANCE_ROLE_ARN }}
+          aws-region: ${{ vars.EKS_REGION }}
+          # The run outlasts the default hour of credentials, so the role's
+          # maximum session duration must be at least three hours.
+          role-duration-seconds: 10800
+      # The suite deletes what it created even when a step fails; the step
+      # requires the PASS line, as a skip exits 0.
+      - name: Run the conformance suite with create
+        working-directory: eks
+        env:
+          CLUSTER_PROVIDERS_REAL_EKS_CREATE: '1'
+          EKS_CLUSTER: ${{ vars.EKS_CLUSTER }}
+          EKS_REGION: ${{ vars.EKS_REGION }}
+          EKS_GRANT_ROLE: ${{ vars.EKS_GRANT_ROLE }}
+          EKS_CREATE_ROLE_ARN: ${{ vars.EKS_CREATE_ROLE_ARN }}
+          EKS_CREATE_NODE_ROLE_ARN: ${{ vars.EKS_CREATE_NODE_ROLE_ARN }}
+          EKS_CREATE_SUBNETS: ${{ vars.EKS_CREATE_SUBNETS }}
+        run: |
+          set -euo pipefail
+          go test -race -count=1 -timeout 170m -run '^TestRealCreateConformance$' -v ./... 2>&1 | tee "$RUNNER_TEMP/eks-create.log"
+          grep -q '^--- PASS: TestRealCreateConformance ' "$RUNNER_TEMP/eks-create.log"
