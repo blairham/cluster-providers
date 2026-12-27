@@ -26,12 +26,12 @@ decisions).
 
 | Path | Module | What it is |
 | --- | --- | --- |
-| `cluster/` | main | the contract: `Provider`, `Session`, `Capabilities`, grants, typed errors, `Driver` and `Registry`; `NodeAccess`, the optional session interface naming a local cluster's node containers |
+| `cluster/` | main | the contract: `Provider`, `Session`, `Capabilities`, grants, typed errors, `Driver` and `Registry`; `LayeredDriver` and `Registry.OpenOn` for a provider opened on a host; `Event`, `WithProgress` and `Report`, the progress of long operations carried in the context; `NodeAccess`, the optional session interface naming a local cluster's node containers |
 | `existing/` | main | provider for a kubeconfig context the caller names |
 | `kind/` | main | provider for kind clusters, through the kind Go library; `Options.Mounts` are host directories every node mounts, and its sessions offer `NodeAccess` |
 | `slot/` | main | the Lease-per-slot claim primitive |
-| `addon/` | main | the add-on interface; `Outputter`, the optional interface for the values and stand-in services an add-on offers |
-| `addons/prometheus/`, `addons/standins/` | main | add-ons with plain manifests |
+| `addon/` | main | the add-on interface; `Driver` and `Registry`, opening add-ons by name from options like providers; `Outputter`, the optional interface for the values and stand-in services an add-on offers |
+| `addons/prometheus/`, `addons/standins/` | main | add-ons with plain manifests, each with a `Driver` |
 | `conformance/` | main | the suite every provider runs against itself |
 | `chart/` | own | renders a vendored Helm chart to objects; no releases, no fetching |
 | `vcluster/` | own | the layered provider, its `Exposure`, and `Options.Values` (chart values merged over its own; an owned virtual cluster is applied again when they change) |

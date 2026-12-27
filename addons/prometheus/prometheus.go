@@ -44,15 +44,43 @@ const (
 type Options struct {
 	// Owner marks what the add-on creates ([cluster.OwnerLabel]).
 	// Required.
-	Owner string
+	Owner string `yaml:"-"`
 	// Namespace holds the server. Empty means "prometheus".
-	Namespace string
+	Namespace string `yaml:"namespace"`
 	// ScrapeInterval is how often the kubelets are scraped. Zero means
 	// five seconds.
-	ScrapeInterval time.Duration
+	ScrapeInterval time.Duration `yaml:"scrapeInterval"`
 	// Timeout bounds how long Install waits for the server. Zero means
 	// five minutes.
-	Timeout time.Duration
+	Timeout time.Duration `yaml:"timeout"`
+}
+
+// Name returns the name the add-on registers under.
+func Name() string { return name }
+
+// Driver returns the add-on's driver: its options are [Options], and the
+// owner is the settings' owner.
+func Driver() addon.Driver { return driver{} }
+
+type driver struct{}
+
+func (driver) Name() string { return name }
+func (driver) Options() any { return &Options{} }
+
+func (driver) Open(_ context.Context, options any, s cluster.Settings) (addon.Addon, error) {
+	if err := s.Validate(); err != nil {
+		return nil, err
+	}
+	o, ok := options.(*Options)
+	if !ok || o == nil {
+		return nil, &cluster.OptionsError{
+			Provider: name,
+			Problems: []string{fmt.Sprintf("options are %T, want *Options", options)},
+		}
+	}
+	opts := *o
+	opts.Owner = s.Owner
+	return New(opts), nil
 }
 
 // New returns the add-on.

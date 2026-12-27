@@ -53,34 +53,34 @@ const (
 type Options struct {
 	// Owner marks what the add-on creates ([cluster.OwnerLabel]).
 	// Required.
-	Owner string
+	Owner string `yaml:"-"`
 	// Namespace holds the stand-ins. Empty means "standins".
-	Namespace string
-	Redis     []Redis
-	Kafka     []Kafka
+	Namespace string  `yaml:"namespace"`
+	Redis     []Redis `yaml:"redis"`
+	Kafka     []Kafka `yaml:"kafka"`
 	// Timeout bounds how long Install waits for the stand-ins. Zero means
 	// five minutes.
-	Timeout time.Duration
+	Timeout time.Duration `yaml:"timeout"`
 }
 
 // Redis is one Redis stand-in.
 type Redis struct {
 	// Name is its Service's name.
-	Name string
+	Name string `yaml:"name"`
 	// TLS serves TLS only, with a certificate from the add-on's CA.
-	TLS bool
+	TLS bool `yaml:"tls"`
 	// Auth requires a password, kept in a Secret the add-on creates.
-	Auth bool
+	Auth bool `yaml:"auth"`
 }
 
 // Kafka is one single-broker Kafka stand-in.
 type Kafka struct {
 	// Name is its Service's name.
-	Name string
+	Name string `yaml:"name"`
 	// TLS serves TLS only, with a certificate from the add-on's CA.
-	TLS bool
+	TLS bool `yaml:"tls"`
 	// SCRAM requires SASL/SCRAM-SHA-512, with users kept in a Secret.
-	SCRAM bool
+	SCRAM bool `yaml:"scram"`
 }
 
 func (o Options) withDefaults() Options {
@@ -118,6 +118,34 @@ func (o Options) check() error {
 		return &cluster.OptionsError{Provider: addonName, Problems: problems}
 	}
 	return nil
+}
+
+// Name returns the name the add-on registers under.
+func Name() string { return addonName }
+
+// Driver returns the add-on's driver: its options are [Options], and the
+// owner is the settings' owner.
+func Driver() addon.Driver { return driver{} }
+
+type driver struct{}
+
+func (driver) Name() string { return addonName }
+func (driver) Options() any { return &Options{} }
+
+func (driver) Open(_ context.Context, options any, s cluster.Settings) (addon.Addon, error) {
+	if err := s.Validate(); err != nil {
+		return nil, err
+	}
+	o, ok := options.(*Options)
+	if !ok || o == nil {
+		return nil, &cluster.OptionsError{
+			Provider: addonName,
+			Problems: []string{fmt.Sprintf("options are %T, want *Options", options)},
+		}
+	}
+	opts := *o
+	opts.Owner = s.Owner
+	return New(opts), nil
 }
 
 // New returns the add-on.
