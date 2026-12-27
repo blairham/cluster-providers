@@ -1,11 +1,25 @@
 // SPDX-FileCopyrightText: 2026 Blair Hamilton
 // SPDX-License-Identifier: Apache-2.0
 
-// Package eks is the provider for EKS clusters that already exist. It
-// attaches; it never creates or deletes a cluster. Ensure returns a cluster
-// that exists and a [*cluster.UnsupportedError] for one that does not, and
-// Delete refuses every cluster with a [*cluster.NotOwnedError]. A
-// [cluster.Ref]'s Name is the EKS cluster's name.
+// Package eks is the provider for EKS clusters. A [cluster.Ref]'s Name is
+// the EKS cluster's name.
+//
+// By default it only attaches: Ensure returns a cluster that exists, as it
+// is, and a [*cluster.UnsupportedError] for one that does not. With
+// [Options.Create], Ensure creates a missing cluster through the EKS API,
+// tagged with the caller's [cluster.Settings.Owner] under [OwnerTag], waits
+// for it to be ACTIVE, creates its managed node groups ([NodeGroupOptions],
+// tagged the same) and waits for them, and with [Options.PodIdentity]
+// installs the Pod Identity agent add-on. A cluster without the caller's tag
+// is then a [*cluster.NotOwnedError] unless the request adopts it, which
+// tags it and adds nothing. The tag is on the cluster from its first call,
+// so a canceled Ensure leaves a cluster that is the caller's: the next
+// Ensure finishes it, and Delete removes it.
+//
+// Delete removes only a cluster carrying the caller's tag, deleting its node
+// groups first and waiting until each is gone; any other cluster is a
+// [*cluster.NotOwnedError] and is never touched. A missing cluster is not an
+// error. [Planner] reports, read-only, what Ensure would create.
 //
 // The cluster is found through the EKS API, and reached with a token the
 // provider makes from the caller's AWS credentials, as the EKS API server
@@ -42,6 +56,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awseks "github.com/aws/aws-sdk-go-v2/service/eks"
@@ -61,13 +76,58 @@ import (
 // Name returns the provider's registered name: "eks".
 func Name() string { return "eks" }
 
-// Options choose the AWS region and credentials.
+// Options choose the AWS region and credentials and, when Create is set,
+// the cluster Ensure creates. The fields after Profile are read only when
+// Create is set.
 type Options struct {
 	// Region is the AWS region the clusters are in. Required.
 	Region string `yaml:"region" long:"region" value-name:"REGION" description:"AWS region of the EKS clusters"`
 	// Profile names the credentials to use, for the [LoadConfig] the
 	// driver was given. Empty means its default.
 	Profile string `yaml:"profile" long:"profile" value-name:"NAME" description:"AWS profile to use"`
+	// Version is the Kubernetes version of a cluster Ensure creates, such
+	// as "1.34". Empty means EKS's default.
+	Version string `yaml:"version" long:"version" value-name:"VERSION" description:"Kubernetes version of a created cluster"`
+	// RoleARN is the IAM role the EKS control plane of a created cluster
+	// assumes. Required with Create.
+	RoleARN string `yaml:"roleARN" long:"role-arn" value-name:"ARN" description:"IAM role of a created cluster's control plane"`
+	// Subnets are the VPC subnets of a created cluster and its node groups,
+	// at least two, in different availability zones. Required with Create.
+	Subnets []string `yaml:"subnets" long:"subnet" value-name:"ID" description:"subnet of a created cluster (repeat for each)"`
+	// SecurityGroups are security groups for the network interfaces EKS
+	// makes for a created cluster's control plane. Optional.
+	SecurityGroups []string `yaml:"securityGroups" long:"security-group" value-name:"ID" description:"security group of a created cluster (repeat for each)"`
+	// NodeGroups are the managed node groups Ensure creates with a cluster.
+	NodeGroups []NodeGroupOptions `yaml:"nodeGroups"`
+	// Create lets Ensure create a missing cluster, its node groups and, with
+	// PodIdentity, the Pod Identity agent, all tagged with the caller's
+	// owner. Without it the provider only attaches.
+	Create bool `yaml:"create" long:"create" description:"create a missing cluster"`
+	// PodIdentity installs the Pod Identity agent add-on on a created
+	// cluster, so grants can work there.
+	PodIdentity bool `yaml:"podIdentity" long:"pod-identity" description:"install the Pod Identity agent on a created cluster"`
+}
+
+// NodeGroupOptions are one managed node group of a created cluster. Its
+// nodes run in the cluster's subnets.
+type NodeGroupOptions struct {
+	// Labels are Kubernetes labels for the group's nodes.
+	Labels map[string]string `yaml:"labels"`
+	// Name is the node group's name. Required.
+	Name string `yaml:"name"`
+	// NodeRoleARN is the IAM role the group's nodes assume. Required.
+	NodeRoleARN string `yaml:"nodeRoleARN"`
+	// InstanceTypes are the EC2 instance types of the group's nodes. Empty
+	// means EKS's default.
+	InstanceTypes []string `yaml:"instanceTypes"`
+	// Taints are taints for the group's nodes, each "key[=value]:Effect"
+	// with Effect NoSchedule, NoExecute or PreferNoSchedule.
+	Taints []string `yaml:"taints"`
+	// Min, Max and Desired size the group: 0 <= Min <= Desired <= Max, and
+	// Max at least 1.
+	Min     int32 `yaml:"min"`
+	Max     int32 `yaml:"max"`
+	Desired int32 `yaml:"desired"`
 }
 
 // LoadConfig returns the AWS configuration for a region and a profile. The
@@ -124,8 +184,15 @@ func check(o Options, s cluster.Settings) error {
 	if err := s.Validate(); err != nil {
 		return err
 	}
+	var problems []string
 	if o.Region == "" {
-		return &cluster.OptionsError{Provider: Name(), Problems: []string{"region: none was named"}}
+		problems = append(problems, "region: none was named")
+	}
+	if o.Create {
+		problems = append(problems, checkCreate(o)...)
+	}
+	if problems != nil {
+		return &cluster.OptionsError{Provider: Name(), Problems: problems}
 	}
 	return nil
 }
@@ -172,6 +239,36 @@ type api interface {
 		*awseks.DeletePodIdentityAssociationInput,
 		...func(*awseks.Options),
 	) (*awseks.DeletePodIdentityAssociationOutput, error)
+	CreateCluster(
+		context.Context,
+		*awseks.CreateClusterInput,
+		...func(*awseks.Options),
+	) (*awseks.CreateClusterOutput, error)
+	DeleteCluster(
+		context.Context,
+		*awseks.DeleteClusterInput,
+		...func(*awseks.Options),
+	) (*awseks.DeleteClusterOutput, error)
+	CreateNodegroup(
+		context.Context,
+		*awseks.CreateNodegroupInput,
+		...func(*awseks.Options),
+	) (*awseks.CreateNodegroupOutput, error)
+	DeleteNodegroup(
+		context.Context,
+		*awseks.DeleteNodegroupInput,
+		...func(*awseks.Options),
+	) (*awseks.DeleteNodegroupOutput, error)
+	CreateAddon(
+		context.Context,
+		*awseks.CreateAddonInput,
+		...func(*awseks.Options),
+	) (*awseks.CreateAddonOutput, error)
+	TagResource(
+		context.Context,
+		*awseks.TagResourceInput,
+		...func(*awseks.Options),
+	) (*awseks.TagResourceOutput, error)
 }
 
 // tokenFunc makes a token the named cluster's API server accepts.
@@ -180,12 +277,18 @@ type tokenFunc func(ctx context.Context, cluster string) (string, error)
 type provider struct {
 	api      api
 	token    tokenFunc
-	opts     Options
 	settings cluster.Settings
+	opts     Options
+	// poll is how often a wait asks EKS again.
+	poll time.Duration
 }
 
+// defaultPoll is how often a wait for a cluster or a node group asks EKS
+// again: creating either takes minutes.
+const defaultPoll = 15 * time.Second
+
 func newProvider(o Options, s cluster.Settings, a api, token tokenFunc) *provider {
-	return &provider{api: a, token: token, settings: s, opts: o}
+	return &provider{api: a, token: token, settings: s, opts: o, poll: defaultPoll}
 }
 
 func (*provider) Name() string { return Name() }
@@ -206,25 +309,42 @@ func checkName(ref cluster.Ref) error {
 	return nil
 }
 
-// describe returns the cluster, or a *cluster.NotFoundError.
+// describe returns the cluster when it is ACTIVE, or a
+// *cluster.NotFoundError.
 func (p *provider) describe(ctx context.Context, ref cluster.Ref) (*ekstypes.Cluster, error) {
+	c, err := p.describeAny(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	if c.Status != ekstypes.ClusterStatusActive {
+		return nil, fmt.Errorf("eks: cluster %q is %s, not ACTIVE", ref.Name, c.Status)
+	}
+	return c, nil
+}
+
+// describeAny returns the cluster in whatever state it is, or a
+// *cluster.NotFoundError.
+func (p *provider) describeAny(ctx context.Context, ref cluster.Ref) (*ekstypes.Cluster, error) {
 	if err := checkName(ref); err != nil {
 		return nil, err
 	}
 	out, err := p.api.DescribeCluster(ctx, &awseks.DescribeClusterInput{Name: aws.String(ref.Name)})
-	var nf *ekstypes.ResourceNotFoundException
 	switch {
-	case errors.As(err, &nf):
+	case isNotFound(err):
 		return nil, &cluster.NotFoundError{Provider: Name(), Ref: ref}
 	case err != nil:
 		return nil, fmt.Errorf("eks: describing cluster %q: %w", ref.Name, err)
 	case out.Cluster == nil:
 		return nil, fmt.Errorf("eks: describing cluster %q: no cluster in the answer", ref.Name)
 	}
-	if out.Cluster.Status != ekstypes.ClusterStatusActive {
-		return nil, fmt.Errorf("eks: cluster %q is %s, not ACTIVE", ref.Name, out.Cluster.Status)
-	}
 	return out.Cluster, nil
+}
+
+// isNotFound reports whether err is EKS's answer for something that is not
+// there.
+func isNotFound(err error) bool {
+	var nf *ekstypes.ResourceNotFoundException
+	return errors.As(err, &nf)
 }
 
 // kubeconfig is a kubeconfig for c with a new token, its CA verified.
@@ -305,27 +425,17 @@ func (p *provider) connect(ctx context.Context, ref cluster.Ref) (*cluster.Info,
 			Request: cluster.IdentityByAssociation, FailMode: cluster.FailOpen,
 		}
 	}
-	info := &cluster.Info{Ref: ref, Provider: Name(), ID: id, Capabilities: caps}
+	info := &cluster.Info{Ref: ref, Provider: Name(), ID: id, Owner: c.Tags[OwnerTag], Capabilities: caps}
 	return info, c, kc, nil
 }
 
 // nodeGroups are the cluster's managed node groups, as EKS labels and
 // taints their nodes.
 func (p *provider) nodeGroups(ctx context.Context, name string) ([]cluster.NodeGroup, error) {
-	var names []string
-	in := &awseks.ListNodegroupsInput{ClusterName: aws.String(name)}
-	for {
-		out, err := p.api.ListNodegroups(ctx, in)
-		if err != nil {
-			return nil, fmt.Errorf("eks: listing node groups of %q: %w", name, err)
-		}
-		names = append(names, out.Nodegroups...)
-		if aws.ToString(out.NextToken) == "" {
-			break
-		}
-		in.NextToken = out.NextToken
+	names, err := p.nodeGroupNames(ctx, name)
+	if err != nil {
+		return nil, err
 	}
-	slices.Sort(names)
 	groups := make([]cluster.NodeGroup, 0, len(names))
 	for _, n := range names {
 		out, err := p.api.DescribeNodegroup(ctx, &awseks.DescribeNodegroupInput{
@@ -343,6 +453,25 @@ func (p *provider) nodeGroups(ctx context.Context, name string) ([]cluster.NodeG
 		groups = append(groups, g)
 	}
 	return groups, nil
+}
+
+// nodeGroupNames are the names of the cluster's managed node groups, sorted.
+func (p *provider) nodeGroupNames(ctx context.Context, name string) ([]string, error) {
+	var names []string
+	in := &awseks.ListNodegroupsInput{ClusterName: aws.String(name)}
+	for {
+		out, err := p.api.ListNodegroups(ctx, in)
+		if err != nil {
+			return nil, fmt.Errorf("eks: listing node groups of %q: %w", name, err)
+		}
+		names = append(names, out.Nodegroups...)
+		if aws.ToString(out.NextToken) == "" {
+			break
+		}
+		in.NextToken = out.NextToken
+	}
+	slices.Sort(names)
+	return names, nil
 }
 
 // taint is an EKS taint as "key[=value]:Effect".
@@ -408,9 +537,8 @@ func (p *provider) hasPodIdentityAgent(ctx context.Context, name string) (bool, 
 	out, err := p.api.DescribeAddon(ctx, &awseks.DescribeAddonInput{
 		ClusterName: aws.String(name), AddonName: aws.String(podIdentityAgent),
 	})
-	var nf *ekstypes.ResourceNotFoundException
 	switch {
-	case errors.As(err, &nf):
+	case isNotFound(err):
 		return false, nil
 	case err != nil:
 		return false, fmt.Errorf("eks: looking for %s on %q: %w", podIdentityAgent, name, err)
@@ -423,28 +551,6 @@ func (p *provider) hasPodIdentityAgent(ctx context.Context, name string) (bool, 
 func (p *provider) Lookup(ctx context.Context, ref cluster.Ref) (*cluster.Info, error) {
 	info, _, _, err := p.connect(ctx, ref)
 	return info, err
-}
-
-// Ensure returns the cluster when it exists; it cannot create one.
-func (p *provider) Ensure(ctx context.Context, req cluster.Request) (*cluster.Info, error) {
-	info, err := p.Lookup(ctx, req.Ref)
-	if errors.Is(err, cluster.ErrNotFound) {
-		return nil, &cluster.UnsupportedError{Provider: Name(), Op: "creating a cluster"}
-	}
-	return info, err
-}
-
-// Delete refuses every cluster: none was created by this provider. A
-// missing cluster is not an error.
-func (p *provider) Delete(ctx context.Context, ref cluster.Ref) error {
-	_, err := p.describe(ctx, ref)
-	if errors.Is(err, cluster.ErrNotFound) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	return &cluster.NotOwnedError{Provider: Name(), Ref: ref}
 }
 
 // Open connects to the cluster. The session's kubeconfig is minted anew,

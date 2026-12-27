@@ -6,7 +6,7 @@ Guidance for AI coding agents working in this repo. `CLAUDE.md` imports it.
 
 One contract for making, finding and connecting to Kubernetes clusters. Providers register
 in-process, `database/sql`-driver style, and are chosen at run time by name from a backend or a
-flag. Built in: `existing`, `kind`, `k3s`, `eks` (attach only) and the layered `vcluster`; add-ons (Chaos Mesh, Prometheus,
+flag. Built in: `existing`, `kind`, `k3s`, `eks` (attaches; creates only when asked) and the layered `vcluster`; add-ons (Chaos Mesh, Prometheus,
 service stand-ins) install on any provider's cluster; a conformance suite every provider runs
 against itself. Module `github.com/blairham/cluster-providers`, Go 1.27. Sessions satisfy
 `github.com/blairham/stack-spec`'s `engine.Session`.
@@ -36,7 +36,7 @@ decisions).
 | `chart/` | own | renders a vendored Helm chart to objects; no releases, no fetching |
 | `vcluster/` | own | the layered provider, its `Exposure`, and `Options.Values` (chart values merged over its own; an owned virtual cluster is applied again when they change) |
 | `k3s/` | own | provider for k3s clusters, one server in one docker container, through the docker Engine API |
-| `eks/` | own | provider for EKS clusters that exist, attach only, through the AWS SDK; grants are Pod Identity associations |
+| `eks/` | own | provider for EKS clusters, through the AWS SDK: attaches by default; `Options.Create` creates a missing cluster, its managed node groups and the Pod Identity agent, all tagged with the owner, and `Delete` removes only a cluster with that tag; `Planner` reports what `Ensure` would create; grants are Pod Identity associations |
 | `addons/chaosmesh/` | own | the Chaos Mesh add-on, from its vendored chart |
 
 The modules other than the main one carry what the main one must not: the Helm SDK, (`k3s`) the
@@ -118,6 +118,8 @@ module; `modules_test.go` fails when a module is missing from `go.work`, the pac
   `HOME` and `KUBECONFIG` at it, so a stray read is caught rather than served.
 - Real-cluster tests run in CI only; pull requests run on kind and k3s only (both in the runner's
   docker, in the `Real kind cluster` job). `eks` runs against a real EKS cluster in `eks.yml`, on a manual or
-  nightly trigger only, once the repository's variables name the cluster and an OIDC role.
+  nightly trigger only, once the repository's variables name the cluster and an OIDC role. Its
+  create-and-delete run, which spends money, runs only when the `EKS_CREATE` variable is `true`
+  and the variables name the roles and subnets; it is off by default.
 - New functionality comes with tests in the same pull request; a bug fix with the test that would
   have caught it.

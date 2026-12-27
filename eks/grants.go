@@ -14,8 +14,8 @@ import (
 	"github.com/blairham/cluster-providers/cluster"
 )
 
-// OwnerTag is the tag on a Pod Identity association that names the
-// [cluster.Settings.Owner] that made it.
+// OwnerTag is the tag on a cluster, a node group or a Pod Identity
+// association that names the [cluster.Settings.Owner] that made it.
 const OwnerTag = "io.github.blairham.cluster-providers.owner"
 
 // association is one Pod Identity association, described.

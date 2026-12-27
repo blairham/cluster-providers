@@ -25,7 +25,7 @@ workloads never cares which cluster sits underneath. Providers register in-proce
 | `existing` | any kubeconfig context the caller names |
 | `kind` | local clusters through the kind Go library |
 | `k3s` | one k3s server in a docker container, made through the docker Engine API |
-| `eks` | attaches to EKS clusters that already exist; never creates or deletes one |
+| `eks` | attaches to EKS clusters that exist; with `create: true`, creates a missing one with its managed node groups and deletes only what it created |
 | `vcluster` | a virtual cluster layered on any other provider's cluster, reached through a pluggable exposure |
 | add-ons | Chaos Mesh, Prometheus and service stand-ins, installable on any provider's cluster |
 | conformance | a test suite every provider runs against itself |
