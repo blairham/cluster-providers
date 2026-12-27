@@ -64,6 +64,7 @@
         "vcluster",
         "k3s",
         "eks",
+        "kube",
         "addons/chaosmesh",
         "plugin"
       ]
@@ -85,6 +86,11 @@
     },
     "eks": {
       "component": "eks",
+      "include-component-in-tag": true,
+      "tag-separator": "/"
+    },
+    "kube": {
+      "component": "kube",
       "include-component-in-tag": true,
       "tag-separator": "/"
     },
