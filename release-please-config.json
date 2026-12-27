@@ -64,7 +64,8 @@
         "vcluster",
         "k3s",
         "eks",
-        "addons/chaosmesh"
+        "addons/chaosmesh",
+        "plugin"
       ]
     },
     "chart": {
@@ -89,6 +90,11 @@
     },
     "addons/chaosmesh": {
       "component": "addons/chaosmesh",
+      "include-component-in-tag": true,
+      "tag-separator": "/"
+    },
+    "plugin": {
+      "component": "plugin",
       "include-component-in-tag": true,
       "tag-separator": "/"
     }

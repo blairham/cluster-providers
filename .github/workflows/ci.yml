@@ -77,6 +77,17 @@ jobs:
           set -euo pipefail
           go test -race -count=1 -run '^TestReal' -v ./... 2>&1 | tee "$RUNNER_TEMP/k3s.log"
           grep -q '^--- PASS: TestRealConformance ' "$RUNNER_TEMP/k3s.log"
+      # The kind provider served by a plugin and dialed: the conformance
+      # suite over the wire. It must pass, not skip.
+      - name: Run the conformance suite on kind over the plugin protocol
+        if: needs.changes.outputs.code == 'true'
+        working-directory: plugin
+        env:
+          CLUSTER_PROVIDERS_REAL_KIND: "1"
+        run: |
+          set -euo pipefail
+          go test -race -count=1 -run '^TestReal' -v ./dial/ 2>&1 | tee "$RUNNER_TEMP/wire.log"
+          grep -q '^--- PASS: TestRealKindConformsOverTheWire ' "$RUNNER_TEMP/wire.log"
       - name: Install the add-ons on kind
         if: needs.changes.outputs.code == 'true'
         env:

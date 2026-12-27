@@ -6,5 +6,6 @@ use (
 	./chart
 	./eks
 	./k3s
+	./plugin
 	./vcluster
 )
