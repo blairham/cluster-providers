@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.0](https://github.com/blairham/cluster-providers/compare/runtime/v0.1.0...runtime/v0.2.0) (2026-12-28)
+
+
+### Added
+
+* carry the session kind through drivers, the plugin protocol and conformance ([#63](https://github.com/blairham/cluster-providers/issues/63)) ([f4be583](https://github.com/blairham/cluster-providers/commit/f4be583cbab20e2b39441ad7589721c5873d88ea))
+* **docker:** a provider for a Docker daemon ([#65](https://github.com/blairham/cluster-providers/issues/65)) ([03c78af](https://github.com/blairham/cluster-providers/commit/03c78af1316087ab2e482d2748e0dddcd77cb6ae))
+
 ## [0.1.0](https://github.com/blairham/cluster-providers/compare/runtime/v0.0.0...runtime/v0.1.0) (2026-12-28)
 
 

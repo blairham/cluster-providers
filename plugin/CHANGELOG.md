@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0](https://github.com/blairham/cluster-providers/compare/plugin/v0.1.0...plugin/v0.2.0) (2026-12-28)
+
+
+### Added
+
+* carry the session kind through drivers, the plugin protocol and conformance ([#63](https://github.com/blairham/cluster-providers/issues/63)) ([f4be583](https://github.com/blairham/cluster-providers/commit/f4be583cbab20e2b39441ad7589721c5873d88ea))
+
 ## [0.1.0](https://github.com/blairham/cluster-providers/compare/plugin/v0.0.0...plugin/v0.1.0) (2026-12-28)
 
 
