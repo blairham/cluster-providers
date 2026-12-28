@@ -1,0 +1,201 @@
+// SPDX-FileCopyrightText: 2026 Blair Hamilton
+// SPDX-License-Identifier: Apache-2.0
+
+// The wire protocol of cluster provider and add-on plugins, protocol 1 of
+// the families cluster/provider and cluster/addon.
+//
+// A field named *_json carries the JSON encoding of the
+// github.com/blairham/cluster-providers Go type its comment names, with the
+// Go field names as keys. Within protocol 1 those types only gain fields,
+// and a reader ignores fields it does not know.
+//
+// A failed call's gRPC status carries an Error detail naming the typed
+// error, so the caller gets the same error a provider in its own process
+// would have returned.
+syntax = "proto3";
+
+package cluster.plugin.v1;
+
+option go_package = "github.com/blairham/cluster-providers/plugin/pluginv1";
+
+// Provider is a cluster provider plugin: a cluster.Driver and the
+// providers it opens.
+service Provider {
+  // Driver reports the driver.
+  rpc Driver(DriverRequest) returns (DriverInfo);
+  // Open opens a provider from options, on a host when the driver is
+  // layered.
+  rpc Open(OpenRequest) returns (OpenReply);
+  // Lookup returns a cluster.Info.
+  rpc Lookup(RefRequest) returns (JSON);
+  // Ensure streams progress, then a cluster.Info as the result.
+  rpc Ensure(EnsureRequest) returns (stream Progress);
+  // Delete streams progress, then an empty result.
+  rpc Delete(RefRequest) returns (stream Progress);
+  // OpenSession opens a session, served by this plugin's Session service.
+  rpc OpenSession(RefRequest) returns (SessionData);
+  // DescribeCluster returns a cluster.Description.
+  rpc DescribeCluster(RefRequest) returns (JSON);
+  rpc Grant(GrantRequest) returns (Empty);
+  rpc Revoke(GrantRequest) returns (Empty);
+  // Grants returns a []cluster.Grant.
+  rpc Grants(RefRequest) returns (JSON);
+  // Close forgets an opened provider.
+  rpc Close(IDRequest) returns (Empty);
+}
+
+// Session reaches the sessions a plugin opened, or, served by a host over
+// the plugin connection's broker, a session the host hands a plugin.
+service Session {
+  rpc Kubeconfig(IDRequest) returns (KubeconfigReply);
+  // HostObject maps a cluster.Object through the session's name map.
+  rpc HostObject(HostObjectRequest) returns (HostObjectReply);
+  // Nodes returns a cluster.Nodes, for a session with node access.
+  rpc Nodes(IDRequest) returns (JSON);
+  // Close closes the session and the host session it owns.
+  rpc Close(IDRequest) returns (Empty);
+}
+
+// Addon is an add-on plugin: an addon.Driver and the add-ons it opens.
+service Addon {
+  rpc Driver(DriverRequest) returns (DriverInfo);
+  rpc Open(OpenRequest) returns (OpenReply);
+  // Install streams progress, then an addon.Status as the result.
+  rpc Install(AddonRequest) returns (stream Progress);
+  // Status returns an addon.Status.
+  rpc Status(AddonRequest) returns (JSON);
+  // Uninstall streams progress, then an empty result.
+  rpc Uninstall(AddonRequest) returns (stream Progress);
+  // Outputs returns an addon.Outputs, for an add-on that offers them.
+  rpc Outputs(IDRequest) returns (JSON);
+  rpc Close(IDRequest) returns (Empty);
+}
+
+message Empty {}
+
+message DriverRequest {}
+
+// DriverInfo describes a driver.
+message DriverInfo {
+  string name = 1;
+  // options_schema is the JSON Schema of the driver's options; empty when it
+  // takes none.
+  bytes options_schema = 2;
+  // layered is true for a cluster.LayeredDriver.
+  bool layered = 3;
+}
+
+// Settings are cluster.Settings.
+message Settings {
+  string owner = 1;
+  string state_dir = 2;
+  repeated string env = 3;
+}
+
+message OpenRequest {
+  // options_yaml is the options as YAML; empty means the zero options.
+  bytes options_yaml = 1;
+  Settings settings = 2;
+  // host_broker_id, when not zero, is the broker connection on which the
+  // caller serves the host's Provider and Session services, for a layered
+  // driver. The host provider's id there is host_id.
+  uint32 host_broker_id = 3;
+  string host_id = 4;
+  string host_name = 5;
+  string host_ref = 6;
+}
+
+message OpenReply {
+  string id = 1;
+  // outputs is true for an add-on that is an addon.Outputter.
+  bool outputs = 2;
+}
+
+message IDRequest {
+  string id = 1;
+}
+
+message RefRequest {
+  // id is the opened provider's.
+  string id = 1;
+  string ref = 2;
+}
+
+message EnsureRequest {
+  string id = 1;
+  string ref = 2;
+  bool adopt = 3;
+}
+
+message GrantRequest {
+  string id = 1;
+  string ref = 2;
+  // grant_json is a cluster.Grant.
+  bytes grant_json = 3;
+}
+
+message JSON {
+  bytes json = 1;
+}
+
+// Progress is one message of a long operation's stream: events, then one
+// result.
+message Progress {
+  oneof message {
+    // event_json is a cluster.Event.
+    bytes event_json = 1;
+    // result_json is the operation's result, as its call names.
+    bytes result_json = 2;
+  }
+}
+
+// SessionData is a session as plain data. Its Kubeconfig, HostObject,
+// Nodes and Close are reached through the Session service.
+message SessionData {
+  string id = 1;
+  // cluster_json is the stack-spec engine.Cluster.
+  bytes cluster_json = 2;
+  // capabilities_json is a cluster.Capabilities.
+  bytes capabilities_json = 3;
+  // names is true when the session has a name map.
+  bool names = 4;
+  // node_access is true when the session is a cluster.NodeAccess.
+  bool node_access = 5;
+  // host is the host session of a layered one, owned by it.
+  SessionData host = 6;
+  // broker_id, when not zero, is the broker connection whose Session
+  // service serves the session; zero means the connection the data came
+  // on.
+  uint32 broker_id = 7;
+}
+
+message HostObjectRequest {
+  string id = 1;
+  // object_json is a cluster.Object.
+  bytes object_json = 2;
+}
+
+message HostObjectReply {
+  bool ok = 1;
+  bytes object_json = 2;
+}
+
+message KubeconfigReply {
+  bytes kubeconfig = 1;
+}
+
+message AddonRequest {
+  // id is the opened add-on's.
+  string id = 1;
+  SessionData session = 2;
+}
+
+// Error is the detail of a failed call's status: which typed error it is
+// and its fields.
+message Error {
+  // kind is one of not-found, not-owned, unsupported, insecure, no-owner,
+  // options, capabilities, unknown-provider, unknown-addon.
+  string kind = 1;
+  // json is the typed error's fields.
+  bytes json = 2;
+}

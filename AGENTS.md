@@ -32,12 +32,13 @@ decisions).
 | `slot/` | main | the Lease-per-slot claim primitive |
 | `addon/` | main | the add-on interface; `Driver` and `Registry`, opening add-ons by name from options like providers; `Outputter`, the optional interface for the values and stand-in services an add-on offers |
 | `addons/prometheus/`, `addons/standins/` | main | add-ons with plain manifests, each with a `Driver` |
-| `conformance/` | main | the suite every provider runs against itself |
+| `conformance/` | main | the suite every provider runs against itself; `Addon`, the suite every add-on runs |
 | `chart/` | own | renders a vendored Helm chart to objects; no releases, no fetching |
 | `vcluster/` | own | the layered provider, its `Exposure`, and `Options.Values` (chart values merged over its own; an owned virtual cluster is applied again when they change) |
 | `k3s/` | own | provider for k3s clusters, one server in one docker container, through the docker Engine API |
 | `eks/` | own | provider for EKS clusters, through the AWS SDK: attaches by default; `Options.Create` creates a missing cluster, its managed node groups and the Pod Identity agent, all tagged with the owner, and `Delete` removes only a cluster with that tag; `Planner` reports what `Ensure` would create; grants are Pod Identity associations |
 | `addons/chaosmesh/` | own | the Chaos Mesh add-on, from its vendored chart |
+| `plugin/` | own | the plugin protocol: the `cluster/provider` and `cluster/addon` families (protocol 1), `RawOptions` checked against the `Schema` a plugin reports, the gRPC definition (`proto/`, generated into `pluginv1/`), `serve` (a driver as a plugin binary) and `dial` (a launched plugin as a driver) |
 
 The modules other than the main one carry what the main one must not: the Helm SDK, (`k3s`) the
 docker Engine API client, or (`eks`) the AWS SDK. Each sub-module requires the main module at
@@ -83,6 +84,14 @@ module; `modules_test.go` fails when a module is missing from `go.work`, the pac
 - **Add-ons are cloud-neutral.** The service stand-ins are plain Redis and Kafka at stable
   in-cluster names; mapping them to a cloud's names belongs to a cloud-specific add-on bundle that
   builds on them, not here.
+- **One contract, two ways to run it.** A provider or add-on is written once against `cluster.Driver`
+  or `addon.Driver`; `plugin/serve` runs it as a plugin binary and `plugin/dial` makes the launched
+  plugin an ordinary driver again, on plugin-registry's shared host. Over the wire a cluster is
+  plain data (names, ID, capabilities, a kubeconfig minted per use, node access); the domain values
+  travel as the JSON of the Go types, so they gain fields without a protocol change. Typed errors,
+  progress events and a layered driver's host (served back on the broker) cross the wire. A
+  breaking change is a new protocol version; regenerate `pluginv1` with protoc, protoc-gen-go
+  v1.36.11 and protoc-gen-go-grpc v1.6.1 (`protoc -I proto --go_out=. --go_opt=module=github.com/blairham/cluster-providers/plugin --go-grpc_out=. --go-grpc_opt=module=github.com/blairham/cluster-providers/plugin proto/cluster/plugin/v1/plugin.proto`, from `plugin/`).
 - **Heavy dependencies stay out of the main module.** A provider that needs the Helm SDK or a
   cloud SDK is its own Go module in this repository.
 
