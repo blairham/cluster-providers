@@ -6,7 +6,7 @@ Guidance for AI coding agents working in this repo. `CLAUDE.md` imports it.
 
 One contract for making, finding and connecting to Kubernetes clusters. Providers register
 in-process, `database/sql`-driver style, and are chosen at run time by name from a backend or a
-flag. Built in: `existing`, `kind`, `k3s`, `eks` (attaches; creates only when asked) and the layered `vcluster`; add-ons (Chaos Mesh, Prometheus,
+flag. Built in: `existing`, `kind`, `docker` (a Docker daemon, whose sessions are docker sessions), `k3s`, `eks` (attaches; creates only when asked) and the layered `vcluster`; add-ons (Chaos Mesh, Prometheus,
 service stand-ins) install on any provider's cluster; a conformance suite every provider runs
 against itself. Module `github.com/blairham/cluster-providers`, Go 1.27. Sessions satisfy
 `github.com/blairham/stack-spec`'s `engine.Session`.
@@ -28,6 +28,7 @@ decisions).
 | --- | --- | --- |
 | `cluster/` | main | the contract: `Provider`, `Session`, `Capabilities`, grants, typed errors, `Driver` and `Registry`; `LayeredDriver` and `Registry.OpenOn` for a provider opened on a host; `Event`, `WithProgress` and `Report`, the progress of long operations carried in the context; `NodeAccess`, the optional session interface naming a local cluster's node containers; `KindedDriver` and `SessionKindOf`, a driver whose sessions are not Kubernetes ones (stack-spec's `engine.SessionDocker`: `engine.DockerSession`s whose `Kubeconfig` is `engine.ErrNotKubernetes`), which `Registry.AddTo` names in the backends entry so `Resolve` refuses an engine, vcluster layer or add-on that cannot use them |
 | `existing/` | main | provider for a kubeconfig context the caller names |
+| `docker/` | main | provider for a Docker daemon, a `cluster.KindedDriver` whose sessions are stack-spec docker sessions: attaches only (the one cluster is the daemon, `default` unless `Options.Name` says otherwise; Ensure never creates, Delete refuses it), endpoint from `Options.Host`, else `DOCKER_HOST` in `Settings.Env`, else the local socket, TLS from `Options.TLS` or `DOCKER_TLS_VERIFY`/`DOCKER_CERT_PATH` in `Settings.Env`; unix and tcp only (ssh, npipe and plain tcp to another machine refused), on the standard library |
 | `kind/` | main | provider for kind clusters, through the kind Go library; `Options.Mounts` are host directories every node mounts, and its sessions offer `NodeAccess` |
 | `slot/` | main | the Lease-per-slot claim primitive |
 | `addon/` | main | the add-on interface; `Driver` and `Registry`, opening add-ons by name from options like providers, and `Registry.AddTo`, which registers them with a backends registry; `Outputter`, the optional interface for the values and stand-in services an add-on offers |
