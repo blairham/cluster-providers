@@ -130,6 +130,12 @@ module; `modules_test.go` fails when a module is missing from `go.work`, the pac
   `go-release.yml`; a sub-module's release is its tag and GitHub release. It is a library, so
   nothing is built: the release is the tagged source archive, a signed `checksums.txt` and
   provenance. The first release is `v0.0.0`.
+- A plugin's release, `plugins/<name>/vX.Y.Z`, is published by `publish-plugin.yml` on the
+  release's `published` event: built at the tag for linux and darwin (amd64, arm64), published to
+  `ghcr.io/blairham/cluster/{provider,addon}/<name>` at `X.Y.Z` and signed keyless by
+  plugin-registry's `publish`, then the plugin index is rebuilt. Hosts accept the module tag
+  (plugin-registry's `signature.SignedFrom`, v0.6.0 and later). The `Plugin artifacts` CI job
+  publishes every plugin the same way to a local layout with a throwaway key, on every change.
 - The repository needs the same settings as the other release-please repos: the
   `RELEASE_APP_CLIENT_ID` variable, the `RELEASE_APP_PRIVATE_KEY` secret, private vulnerability
   reporting, and a `main` ruleset requiring the CI, CodeQL and PR title checks.

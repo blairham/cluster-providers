@@ -36,6 +36,49 @@ jobs:
     name: Changes
     uses: blairham/.github/.github/workflows/go-changes.yml@2153272b0201b125bdc7e86f60741df1be8a6f6d # v0.0.8
 
+  # Each plugin built and published exactly as publish-plugin.yml does, but
+  # to an OCI layout on the runner and signed with a throwaway dev key, so a
+  # plugin that would not publish is found before its release, not at it.
+  plugins:
+    name: Plugin artifacts
+    needs: changes
+    runs-on: ubuntu-latest
+    env:
+      PLUGIN_REGISTRY: github.com/blairham/plugin-registry/cmd/plugin-registry@v0.5.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.changes.outputs.code == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: needs.changes.outputs.code == 'true'
+        with:
+          go-version-file: go.mod
+          check-latest: true
+          cache: true
+      - name: Build and publish each plugin to a local layout
+        if: needs.changes.outputs.code == 'true'
+        run: |
+          set -euo pipefail
+          export XDG_CONFIG_HOME="$RUNNER_TEMP/config"
+          go run "$PLUGIN_REGISTRY" dev keygen
+          key="$XDG_CONFIG_HOME/blairham/dev-key.pem"
+          for p in k3s:cluster/provider:cluster-provider vcluster:cluster/provider:cluster-provider \
+                   eks:cluster/provider:cluster-provider chaosmesh:cluster/addon:cluster-addon; do
+            IFS=: read -r name type family <<<"$p"
+            args=()
+            for arch in amd64 arm64; do
+              out="$RUNNER_TEMP/dist/$name/linux-$arch/$name"
+              (cd "plugins/$name" && CGO_ENABLED=0 GOOS=linux GOARCH="$arch" \
+                go build -trimpath -ldflags='-s -w' -o "$out" .)
+              args+=("-binary=linux/$arch=$out")
+            done
+            go run "$PLUGIN_REGISTRY" publish -to="oci-layout://$RUNNER_TEMP/layout" \
+              -address="blairham/$type/$name" -family="$family" -version=0.0.0 -protocol=1 \
+              -dev-key="$key" "${args[@]}" | tee "$RUNNER_TEMP/$name.log"
+            grep -q '^Published ' "$RUNNER_TEMP/$name.log"
+          done
+
   # Real clusters, on pull requests kind and k3s only: both run in the
   # runner's docker, and the kind library needs no kind binary.
   kind:
