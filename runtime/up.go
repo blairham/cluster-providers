@@ -1,0 +1,257 @@
+// SPDX-FileCopyrightText: 2026 Blair Hamilton
+// SPDX-License-Identifier: Apache-2.0
+
+package runtime
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+
+	"github.com/blairham/stack-spec/backends"
+	"go.yaml.in/yaml/v3"
+
+	"github.com/blairham/cluster-providers/addon"
+	"github.com/blairham/cluster-providers/cluster"
+	"github.com/blairham/cluster-providers/plugin"
+)
+
+// Backend is what [Runtime.Up] brings up.
+type Backend struct {
+	// Resolved is the backend, resolved by stack-spec with any overrides
+	// applied. Required.
+	Resolved *backends.Resolved
+	// Name is the environment's cluster: the cluster itself, or the
+	// vcluster when the backend layers one. Required.
+	Name string
+	// Host is the host cluster's name when the backend layers a vcluster.
+	// Empty means Name: one host per environment. Name a shared host to
+	// layer many environments' vclusters on one cluster.
+	Host string
+	// Addons are installed on the environment's cluster, in order.
+	Addons []AddonChoice
+	// Adopt lets Ensure take a cluster that exists without the owner mark,
+	// and mark it.
+	Adopt bool
+}
+
+// AddonChoice is one add-on and its options.
+type AddonChoice struct {
+	// Name is the add-on's name: compiled in, or cluster/addon/<name>.
+	Name string
+	// Options are the add-on's options as YAML, decoded strictly against
+	// the add-on's options type. Empty means its defaults.
+	Options []byte
+}
+
+// Env is a backend brought up: the session to its cluster and what its
+// add-ons offer. Close it when done; Down tears it down.
+type Env struct {
+	Session  cluster.Session
+	provider cluster.Provider
+	host     cluster.Provider
+	Info     *cluster.Info
+	HostInfo *cluster.Info
+	Outputs  map[string]*addon.Outputs
+	progress cluster.ProgressFunc
+	ref      cluster.Ref
+	hostRef  cluster.Ref
+	addons   []addon.Addon
+}
+
+// Down says what [Env.Down] removes.
+type Down struct {
+	// Uninstall removes the add-ons, last installed first.
+	Uninstall bool
+	// Delete deletes the environment's cluster (the vcluster, when there is
+	// one). DeleteHost also deletes the host cluster; leave it off for a
+	// shared host.
+	Delete     bool
+	DeleteHost bool
+}
+
+// Up brings b up: it opens the backend's provider, ensures the cluster,
+// layers and ensures the vcluster when the backend asks for one, opens a
+// session and installs the add-ons. Nothing that exists without the owner
+// mark is taken unless b.Adopt is set. On failure, what was created stays
+// for a later Up or Down; the error says where it stopped.
+func (rt *Runtime) Up(ctx context.Context, b Backend) (*Env, error) {
+	if b.Resolved == nil {
+		return nil, errors.New("runtime: no resolved backend")
+	}
+	if b.Name == "" {
+		return nil, errors.New("runtime: no environment name")
+	}
+	if rt.o.Progress != nil {
+		ctx = cluster.WithProgress(ctx, rt.o.Progress)
+	}
+	e := &Env{ref: cluster.Ref{Name: b.Name}, progress: rt.o.Progress}
+	if err := rt.cluster(ctx, b, e); err != nil {
+		_ = e.Close() //nolint:errcheck // bringing it up failed already; that error is the one to report
+		return nil, err
+	}
+	if err := rt.install(ctx, b, e); err != nil {
+		_ = e.Close() //nolint:errcheck // installing failed already; that error is the one to report
+		return nil, err
+	}
+	return e, nil
+}
+
+// cluster opens the provider and the vcluster layer, ensures both and opens
+// the session.
+func (rt *Runtime) cluster(ctx context.Context, b Backend, e *Env) error {
+	r := b.Resolved
+	s := rt.Settings()
+	name := r.Provider.Value
+	if _, err := rt.Provider(ctx, name); err != nil {
+		return err
+	}
+	p, err := rt.providers.Open(ctx, name, r.ProviderOptions.Value, s)
+	if err != nil {
+		return fmt.Errorf("opening %s: %w", name, err)
+	}
+	e.provider = p
+	if r.VCluster.Value {
+		e.host, e.provider = p, nil
+		e.hostRef = cluster.Ref{Name: b.Host}
+		if e.hostRef.Name == "" {
+			e.hostRef.Name = b.Name
+		}
+		if e.HostInfo, err = e.host.Ensure(ctx, cluster.Request{Ref: e.hostRef, Adopt: b.Adopt}); err != nil {
+			return fmt.Errorf("host cluster %q on %s: %w", e.hostRef.Name, name, err)
+		}
+		layer := cluster.VClusterLayer()
+		if _, err = rt.Provider(ctx, layer); err != nil {
+			return err
+		}
+		e.provider, err = rt.providers.OpenOn(ctx, layer, e.host, e.hostRef, r.VClusterOptions.Value, s)
+		if err != nil {
+			return fmt.Errorf("opening %s on %s: %w", layer, name, err)
+		}
+	}
+	if e.Info, err = e.provider.Ensure(ctx, cluster.Request{Ref: e.ref, Adopt: b.Adopt}); err != nil {
+		return fmt.Errorf("cluster %q on %s: %w", b.Name, e.provider.Name(), err)
+	}
+	if e.Session, err = e.provider.Open(ctx, e.ref); err != nil {
+		return fmt.Errorf("opening a session to %q: %w", b.Name, err)
+	}
+	return nil
+}
+
+// install opens and installs every add-on, then collects their outputs.
+func (rt *Runtime) install(ctx context.Context, b Backend, e *Env) error {
+	for _, c := range b.Addons {
+		a, err := rt.openAddon(ctx, c)
+		if err != nil {
+			return err
+		}
+		e.addons = append(e.addons, a)
+		if _, err := a.Install(ctx, e.Session); err != nil {
+			return fmt.Errorf("installing %s: %w", c.Name, err)
+		}
+		if o, ok := a.(addon.Outputter); ok {
+			out, err := o.Outputs(ctx)
+			if err != nil {
+				return fmt.Errorf("outputs of %s: %w", c.Name, err)
+			}
+			if e.Outputs == nil {
+				e.Outputs = map[string]*addon.Outputs{}
+			}
+			e.Outputs[c.Name] = out
+		}
+	}
+	return nil
+}
+
+// openAddon opens one add-on with its options decoded.
+func (rt *Runtime) openAddon(ctx context.Context, c AddonChoice) (addon.Addon, error) {
+	d, err := rt.Addon(ctx, c.Name)
+	if err != nil {
+		return nil, err
+	}
+	opts, err := addonOptions(d, c)
+	if err != nil {
+		return nil, err
+	}
+	a, err := rt.addons.Open(ctx, c.Name, opts, rt.Settings())
+	if err != nil {
+		return nil, fmt.Errorf("opening %s: %w", c.Name, err)
+	}
+	return a, nil
+}
+
+// addonOptions decodes c's options into a new value of d's options type.
+func addonOptions(d addon.Driver, c AddonChoice) (any, error) {
+	v := d.Options()
+	empty := len(bytes.TrimSpace(c.Options)) == 0
+	switch {
+	case v == nil && empty:
+		return nil, nil //nolint:nilnil // an add-on that takes no options is given none
+	case v == nil:
+		return nil, &cluster.OptionsError{Provider: c.Name, Problems: []string{"takes no options"}}
+	case empty:
+		return v, nil
+	}
+	if raw, ok := v.(*plugin.RawOptions); ok {
+		if err := raw.Set(c.Options); err != nil {
+			return nil, fmt.Errorf("%s options: %w", c.Name, err)
+		}
+		return raw, nil
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(c.Options))
+	dec.KnownFields(true)
+	if err := dec.Decode(v); err != nil && !errors.Is(err, io.EOF) {
+		return nil, &cluster.OptionsError{Provider: c.Name, Problems: []string{err.Error()}}
+	}
+	return v, nil
+}
+
+// Down removes what d names, then closes the environment. It is safe to
+// call after a failed step: it does what it can and reports every failure.
+func (e *Env) Down(ctx context.Context, d Down) error {
+	if e.progress != nil {
+		ctx = cluster.WithProgress(ctx, e.progress)
+	}
+	var errs []error
+	if d.Uninstall && e.Session != nil {
+		for i := len(e.addons) - 1; i >= 0; i-- {
+			if err := e.addons[i].Uninstall(ctx, e.Session); err != nil {
+				errs = append(errs, fmt.Errorf("uninstalling %s: %w", e.addons[i].Name(), err))
+			}
+		}
+	}
+	if e.Session != nil {
+		errs = append(errs, e.Session.Close())
+		e.Session = nil
+	}
+	if d.Delete && e.provider != nil {
+		if err := e.provider.Delete(ctx, e.ref); err != nil {
+			errs = append(errs, fmt.Errorf("deleting %q: %w", e.ref.Name, err))
+		}
+	}
+	if d.DeleteHost && e.host != nil {
+		if err := e.host.Delete(ctx, e.hostRef); err != nil {
+			errs = append(errs, fmt.Errorf("deleting host %q: %w", e.hostRef.Name, err))
+		}
+	}
+	errs = append(errs, e.Close())
+	return errors.Join(errs...)
+}
+
+// Close closes the session and the providers, removing nothing.
+func (e *Env) Close() error {
+	var errs []error
+	if e.Session != nil {
+		errs = append(errs, e.Session.Close())
+		e.Session = nil
+	}
+	for _, p := range []cluster.Provider{e.provider, e.host} {
+		if c, ok := p.(io.Closer); ok {
+			errs = append(errs, c.Close())
+		}
+	}
+	e.provider, e.host = nil, nil
+	return errors.Join(errs...)
+}
