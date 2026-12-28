@@ -5,7 +5,7 @@ go 1.27.5
 require (
 	github.com/aws/aws-sdk-go-v2 v1.51.2
 	github.com/aws/aws-sdk-go-v2/config v1.34.3
-	github.com/blairham/cluster-providers v0.5.0
+	github.com/blairham/cluster-providers v0.6.0
 	github.com/blairham/cluster-providers/eks v0.2.0
 	github.com/blairham/cluster-providers/plugin v0.1.0
 	github.com/blairham/plugin-registry v0.5.0

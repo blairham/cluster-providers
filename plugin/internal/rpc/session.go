@@ -69,6 +69,9 @@ func (ss *Sessions) add(s cluster.Session) (*pluginv1.SessionData, []string, err
 	d := &pluginv1.SessionData{
 		Id: id, ClusterJson: cl, CapabilitiesJson: caps, Names: s.Names() != nil, NodeAccess: nodes,
 	}
+	if k := engine.KindOf(s); k != engine.SessionKubernetes {
+		d.Kind = string(k)
+	}
 	ids := []string{id}
 	if h, ok := s.Host(); ok && h != nil {
 		hd, hids, herr := ss.add(h)
@@ -144,6 +147,27 @@ func (ss *Sessions) Nodes(ctx context.Context, r *pluginv1.IDRequest) (*pluginv1
 		return nil, toStatus(err)
 	}
 	return jsonReply(n)
+}
+
+// Docker implements pluginv1.SessionServer.
+func (ss *Sessions) Docker(ctx context.Context, r *pluginv1.IDRequest) (*pluginv1.DockerReply, error) {
+	s, err := ss.get(r.GetId())
+	if err != nil {
+		return nil, toStatus(err)
+	}
+	ds, ok := s.(engine.DockerSession)
+	if !ok || ds.Kind() != engine.SessionDocker {
+		return nil, toStatus(&cluster.UnsupportedError{Provider: s.Cluster().Provider, Op: "docker endpoint"})
+	}
+	ep, err := ds.Docker(ctx)
+	if err != nil {
+		return nil, toStatus(err)
+	}
+	reply := &pluginv1.DockerReply{Host: ep.Host}
+	if ep.TLS != nil {
+		reply.Tls, reply.TlsCa, reply.TlsCert, reply.TlsKey = true, ep.TLS.CA, ep.TLS.Cert, ep.TLS.Key
+	}
+	return reply, nil
 }
 
 // Close implements pluginv1.SessionServer: it closes the session when this
@@ -247,10 +271,37 @@ func newSession(
 		}
 		s.host = h
 	}
+	switch k := engine.SessionKind(d.GetKind()); k {
+	case "", engine.SessionKubernetes:
+	case engine.SessionDocker:
+		return dockerSession{s}, nil
+	default:
+		return nil, fmt.Errorf("session %s is of kind %q, which this side does not know", d.GetId(), k)
+	}
 	if d.GetNodeAccess() {
 		return nodeSession{s}, nil
 	}
 	return s, nil
+}
+
+// dockerSession is a remote session of kind docker: an
+// engine.DockerSession.
+type dockerSession struct{ *remoteSession }
+
+// Kind implements engine.KindedSession.
+func (dockerSession) Kind() engine.SessionKind { return engine.SessionDocker }
+
+// Docker implements engine.DockerSession.
+func (s dockerSession) Docker(ctx context.Context) (engine.DockerEndpoint, error) {
+	r, err := s.client.Docker(ctx, &pluginv1.IDRequest{Id: s.id})
+	if err != nil {
+		return engine.DockerEndpoint{}, fromStatus(err)
+	}
+	ep := engine.DockerEndpoint{Host: r.GetHost()}
+	if r.GetTls() {
+		ep.TLS = &engine.DockerTLS{CA: r.GetTlsCa(), Cert: r.GetTlsCert(), Key: r.GetTlsKey()}
+	}
+	return ep, nil
 }
 
 func (s *remoteSession) Cluster() engine.Cluster            { return s.cluster }

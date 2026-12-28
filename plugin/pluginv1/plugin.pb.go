@@ -116,7 +116,11 @@ type DriverInfo struct {
 	// takes none.
 	OptionsSchema []byte `protobuf:"bytes,2,opt,name=options_schema,json=optionsSchema,proto3" json:"options_schema,omitempty"`
 	// layered is true for a cluster.LayeredDriver.
-	Layered       bool `protobuf:"varint,3,opt,name=layered,proto3" json:"layered,omitempty"`
+	Layered bool `protobuf:"varint,3,opt,name=layered,proto3" json:"layered,omitempty"`
+	// session_kind is the stack-spec engine.SessionKind of the sessions the
+	// driver's providers make, for a cluster.KindedDriver; empty means
+	// kubernetes.
+	SessionKind   string `protobuf:"bytes,4,opt,name=session_kind,json=sessionKind,proto3" json:"session_kind,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -170,6 +174,13 @@ func (x *DriverInfo) GetLayered() bool {
 		return x.Layered
 	}
 	return false
+}
+
+func (x *DriverInfo) GetSessionKind() string {
+	if x != nil {
+		return x.SessionKind
+	}
+	return ""
 }
 
 // Settings are cluster.Settings.
@@ -740,7 +751,11 @@ type SessionData struct {
 	// broker_id, when not zero, is the broker connection whose Session
 	// service serves the session; zero means the connection the data came
 	// on.
-	BrokerId      uint32 `protobuf:"varint,7,opt,name=broker_id,json=brokerId,proto3" json:"broker_id,omitempty"`
+	BrokerId uint32 `protobuf:"varint,7,opt,name=broker_id,json=brokerId,proto3" json:"broker_id,omitempty"`
+	// kind is the session's stack-spec engine.SessionKind; empty means
+	// kubernetes. A session of kind docker is reached through Docker, and
+	// its Kubeconfig fails with not-kubernetes.
+	Kind          string `protobuf:"bytes,8,opt,name=kind,proto3" json:"kind,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -824,6 +839,92 @@ func (x *SessionData) GetBrokerId() uint32 {
 	return 0
 }
 
+func (x *SessionData) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+// DockerReply is a stack-spec engine.DockerEndpoint.
+type DockerReply struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Host  string                 `protobuf:"bytes,1,opt,name=host,proto3" json:"host,omitempty"`
+	// tls is true for a TLS endpoint, whose PEM material follows; an empty
+	// tls_ca means the system roots.
+	Tls           bool   `protobuf:"varint,2,opt,name=tls,proto3" json:"tls,omitempty"`
+	TlsCa         []byte `protobuf:"bytes,3,opt,name=tls_ca,json=tlsCa,proto3" json:"tls_ca,omitempty"`
+	TlsCert       []byte `protobuf:"bytes,4,opt,name=tls_cert,json=tlsCert,proto3" json:"tls_cert,omitempty"`
+	TlsKey        []byte `protobuf:"bytes,5,opt,name=tls_key,json=tlsKey,proto3" json:"tls_key,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DockerReply) Reset() {
+	*x = DockerReply{}
+	mi := &file_cluster_plugin_v1_plugin_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DockerReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DockerReply) ProtoMessage() {}
+
+func (x *DockerReply) ProtoReflect() protoreflect.Message {
+	mi := &file_cluster_plugin_v1_plugin_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DockerReply.ProtoReflect.Descriptor instead.
+func (*DockerReply) Descriptor() ([]byte, []int) {
+	return file_cluster_plugin_v1_plugin_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *DockerReply) GetHost() string {
+	if x != nil {
+		return x.Host
+	}
+	return ""
+}
+
+func (x *DockerReply) GetTls() bool {
+	if x != nil {
+		return x.Tls
+	}
+	return false
+}
+
+func (x *DockerReply) GetTlsCa() []byte {
+	if x != nil {
+		return x.TlsCa
+	}
+	return nil
+}
+
+func (x *DockerReply) GetTlsCert() []byte {
+	if x != nil {
+		return x.TlsCert
+	}
+	return nil
+}
+
+func (x *DockerReply) GetTlsKey() []byte {
+	if x != nil {
+		return x.TlsKey
+	}
+	return nil
+}
+
 type HostObjectRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -835,7 +936,7 @@ type HostObjectRequest struct {
 
 func (x *HostObjectRequest) Reset() {
 	*x = HostObjectRequest{}
-	mi := &file_cluster_plugin_v1_plugin_proto_msgTypes[13]
+	mi := &file_cluster_plugin_v1_plugin_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -847,7 +948,7 @@ func (x *HostObjectRequest) String() string {
 func (*HostObjectRequest) ProtoMessage() {}
 
 func (x *HostObjectRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cluster_plugin_v1_plugin_proto_msgTypes[13]
+	mi := &file_cluster_plugin_v1_plugin_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -860,7 +961,7 @@ func (x *HostObjectRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HostObjectRequest.ProtoReflect.Descriptor instead.
 func (*HostObjectRequest) Descriptor() ([]byte, []int) {
-	return file_cluster_plugin_v1_plugin_proto_rawDescGZIP(), []int{13}
+	return file_cluster_plugin_v1_plugin_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *HostObjectRequest) GetId() string {
@@ -887,7 +988,7 @@ type HostObjectReply struct {
 
 func (x *HostObjectReply) Reset() {
 	*x = HostObjectReply{}
-	mi := &file_cluster_plugin_v1_plugin_proto_msgTypes[14]
+	mi := &file_cluster_plugin_v1_plugin_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -899,7 +1000,7 @@ func (x *HostObjectReply) String() string {
 func (*HostObjectReply) ProtoMessage() {}
 
 func (x *HostObjectReply) ProtoReflect() protoreflect.Message {
-	mi := &file_cluster_plugin_v1_plugin_proto_msgTypes[14]
+	mi := &file_cluster_plugin_v1_plugin_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -912,7 +1013,7 @@ func (x *HostObjectReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HostObjectReply.ProtoReflect.Descriptor instead.
 func (*HostObjectReply) Descriptor() ([]byte, []int) {
-	return file_cluster_plugin_v1_plugin_proto_rawDescGZIP(), []int{14}
+	return file_cluster_plugin_v1_plugin_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *HostObjectReply) GetOk() bool {
@@ -938,7 +1039,7 @@ type KubeconfigReply struct {
 
 func (x *KubeconfigReply) Reset() {
 	*x = KubeconfigReply{}
-	mi := &file_cluster_plugin_v1_plugin_proto_msgTypes[15]
+	mi := &file_cluster_plugin_v1_plugin_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -950,7 +1051,7 @@ func (x *KubeconfigReply) String() string {
 func (*KubeconfigReply) ProtoMessage() {}
 
 func (x *KubeconfigReply) ProtoReflect() protoreflect.Message {
-	mi := &file_cluster_plugin_v1_plugin_proto_msgTypes[15]
+	mi := &file_cluster_plugin_v1_plugin_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -963,7 +1064,7 @@ func (x *KubeconfigReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KubeconfigReply.ProtoReflect.Descriptor instead.
 func (*KubeconfigReply) Descriptor() ([]byte, []int) {
-	return file_cluster_plugin_v1_plugin_proto_rawDescGZIP(), []int{15}
+	return file_cluster_plugin_v1_plugin_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *KubeconfigReply) GetKubeconfig() []byte {
@@ -984,7 +1085,7 @@ type AddonRequest struct {
 
 func (x *AddonRequest) Reset() {
 	*x = AddonRequest{}
-	mi := &file_cluster_plugin_v1_plugin_proto_msgTypes[16]
+	mi := &file_cluster_plugin_v1_plugin_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -996,7 +1097,7 @@ func (x *AddonRequest) String() string {
 func (*AddonRequest) ProtoMessage() {}
 
 func (x *AddonRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cluster_plugin_v1_plugin_proto_msgTypes[16]
+	mi := &file_cluster_plugin_v1_plugin_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1009,7 +1110,7 @@ func (x *AddonRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddonRequest.ProtoReflect.Descriptor instead.
 func (*AddonRequest) Descriptor() ([]byte, []int) {
-	return file_cluster_plugin_v1_plugin_proto_rawDescGZIP(), []int{16}
+	return file_cluster_plugin_v1_plugin_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *AddonRequest) GetId() string {
@@ -1031,7 +1132,7 @@ func (x *AddonRequest) GetSession() *SessionData {
 type Error struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// kind is one of not-found, not-owned, unsupported, insecure, no-owner,
-	// options, capabilities, unknown-provider, unknown-addon.
+	// options, capabilities, unknown-provider, unknown-addon, not-kubernetes.
 	Kind string `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
 	// json is the typed error's fields.
 	Json          []byte `protobuf:"bytes,2,opt,name=json,proto3" json:"json,omitempty"`
@@ -1041,7 +1142,7 @@ type Error struct {
 
 func (x *Error) Reset() {
 	*x = Error{}
-	mi := &file_cluster_plugin_v1_plugin_proto_msgTypes[17]
+	mi := &file_cluster_plugin_v1_plugin_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1053,7 +1154,7 @@ func (x *Error) String() string {
 func (*Error) ProtoMessage() {}
 
 func (x *Error) ProtoReflect() protoreflect.Message {
-	mi := &file_cluster_plugin_v1_plugin_proto_msgTypes[17]
+	mi := &file_cluster_plugin_v1_plugin_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1066,7 +1167,7 @@ func (x *Error) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Error.ProtoReflect.Descriptor instead.
 func (*Error) Descriptor() ([]byte, []int) {
-	return file_cluster_plugin_v1_plugin_proto_rawDescGZIP(), []int{17}
+	return file_cluster_plugin_v1_plugin_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *Error) GetKind() string {
@@ -1089,12 +1190,13 @@ const file_cluster_plugin_v1_plugin_proto_rawDesc = "" +
 	"\n" +
 	"\x1ecluster/plugin/v1/plugin.proto\x12\x11cluster.plugin.v1\"\a\n" +
 	"\x05Empty\"\x0f\n" +
-	"\rDriverRequest\"a\n" +
+	"\rDriverRequest\"\x84\x01\n" +
 	"\n" +
 	"DriverInfo\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12%\n" +
 	"\x0eoptions_schema\x18\x02 \x01(\fR\roptionsSchema\x12\x18\n" +
-	"\alayered\x18\x03 \x01(\bR\alayered\"O\n" +
+	"\alayered\x18\x03 \x01(\bR\alayered\x12!\n" +
+	"\fsession_kind\x18\x04 \x01(\tR\vsessionKind\"O\n" +
 	"\bSettings\x12\x14\n" +
 	"\x05owner\x18\x01 \x01(\tR\x05owner\x12\x1b\n" +
 	"\tstate_dir\x18\x02 \x01(\tR\bstateDir\x12\x10\n" +
@@ -1131,7 +1233,7 @@ const file_cluster_plugin_v1_plugin_proto_rawDesc = "" +
 	"event_json\x18\x01 \x01(\fH\x00R\teventJson\x12!\n" +
 	"\vresult_json\x18\x02 \x01(\fH\x00R\n" +
 	"resultJsonB\t\n" +
-	"\amessage\"\xf5\x01\n" +
+	"\amessage\"\x89\x02\n" +
 	"\vSessionData\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12!\n" +
 	"\fcluster_json\x18\x02 \x01(\fR\vclusterJson\x12+\n" +
@@ -1140,7 +1242,14 @@ const file_cluster_plugin_v1_plugin_proto_rawDesc = "" +
 	"\vnode_access\x18\x05 \x01(\bR\n" +
 	"nodeAccess\x122\n" +
 	"\x04host\x18\x06 \x01(\v2\x1e.cluster.plugin.v1.SessionDataR\x04host\x12\x1b\n" +
-	"\tbroker_id\x18\a \x01(\rR\bbrokerId\"D\n" +
+	"\tbroker_id\x18\a \x01(\rR\bbrokerId\x12\x12\n" +
+	"\x04kind\x18\b \x01(\tR\x04kind\"~\n" +
+	"\vDockerReply\x12\x12\n" +
+	"\x04host\x18\x01 \x01(\tR\x04host\x12\x10\n" +
+	"\x03tls\x18\x02 \x01(\bR\x03tls\x12\x15\n" +
+	"\x06tls_ca\x18\x03 \x01(\fR\x05tlsCa\x12\x19\n" +
+	"\btls_cert\x18\x04 \x01(\fR\atlsCert\x12\x17\n" +
+	"\atls_key\x18\x05 \x01(\fR\x06tlsKey\"D\n" +
 	"\x11HostObjectRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1f\n" +
 	"\vobject_json\x18\x02 \x01(\fR\n" +
@@ -1170,13 +1279,14 @@ const file_cluster_plugin_v1_plugin_proto_rawDesc = "" +
 	"\x05Grant\x12\x1f.cluster.plugin.v1.GrantRequest\x1a\x18.cluster.plugin.v1.Empty\x12C\n" +
 	"\x06Revoke\x12\x1f.cluster.plugin.v1.GrantRequest\x1a\x18.cluster.plugin.v1.Empty\x12@\n" +
 	"\x06Grants\x12\x1d.cluster.plugin.v1.RefRequest\x1a\x17.cluster.plugin.v1.JSON\x12?\n" +
-	"\x05Close\x12\x1c.cluster.plugin.v1.IDRequest\x1a\x18.cluster.plugin.v1.Empty2\xb2\x02\n" +
+	"\x05Close\x12\x1c.cluster.plugin.v1.IDRequest\x1a\x18.cluster.plugin.v1.Empty2\xfa\x02\n" +
 	"\aSession\x12N\n" +
 	"\n" +
 	"Kubeconfig\x12\x1c.cluster.plugin.v1.IDRequest\x1a\".cluster.plugin.v1.KubeconfigReply\x12V\n" +
 	"\n" +
 	"HostObject\x12$.cluster.plugin.v1.HostObjectRequest\x1a\".cluster.plugin.v1.HostObjectReply\x12>\n" +
-	"\x05Nodes\x12\x1c.cluster.plugin.v1.IDRequest\x1a\x17.cluster.plugin.v1.JSON\x12?\n" +
+	"\x05Nodes\x12\x1c.cluster.plugin.v1.IDRequest\x1a\x17.cluster.plugin.v1.JSON\x12F\n" +
+	"\x06Docker\x12\x1c.cluster.plugin.v1.IDRequest\x1a\x1e.cluster.plugin.v1.DockerReply\x12?\n" +
 	"\x05Close\x12\x1c.cluster.plugin.v1.IDRequest\x1a\x18.cluster.plugin.v1.Empty2\xf7\x03\n" +
 	"\x05Addon\x12I\n" +
 	"\x06Driver\x12 .cluster.plugin.v1.DriverRequest\x1a\x1d.cluster.plugin.v1.DriverInfo\x12D\n" +
@@ -1199,7 +1309,7 @@ func file_cluster_plugin_v1_plugin_proto_rawDescGZIP() []byte {
 	return file_cluster_plugin_v1_plugin_proto_rawDescData
 }
 
-var file_cluster_plugin_v1_plugin_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
+var file_cluster_plugin_v1_plugin_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
 var file_cluster_plugin_v1_plugin_proto_goTypes = []any{
 	(*Empty)(nil),             // 0: cluster.plugin.v1.Empty
 	(*DriverRequest)(nil),     // 1: cluster.plugin.v1.DriverRequest
@@ -1214,11 +1324,12 @@ var file_cluster_plugin_v1_plugin_proto_goTypes = []any{
 	(*JSON)(nil),              // 10: cluster.plugin.v1.JSON
 	(*Progress)(nil),          // 11: cluster.plugin.v1.Progress
 	(*SessionData)(nil),       // 12: cluster.plugin.v1.SessionData
-	(*HostObjectRequest)(nil), // 13: cluster.plugin.v1.HostObjectRequest
-	(*HostObjectReply)(nil),   // 14: cluster.plugin.v1.HostObjectReply
-	(*KubeconfigReply)(nil),   // 15: cluster.plugin.v1.KubeconfigReply
-	(*AddonRequest)(nil),      // 16: cluster.plugin.v1.AddonRequest
-	(*Error)(nil),             // 17: cluster.plugin.v1.Error
+	(*DockerReply)(nil),       // 13: cluster.plugin.v1.DockerReply
+	(*HostObjectRequest)(nil), // 14: cluster.plugin.v1.HostObjectRequest
+	(*HostObjectReply)(nil),   // 15: cluster.plugin.v1.HostObjectReply
+	(*KubeconfigReply)(nil),   // 16: cluster.plugin.v1.KubeconfigReply
+	(*AddonRequest)(nil),      // 17: cluster.plugin.v1.AddonRequest
+	(*Error)(nil),             // 18: cluster.plugin.v1.Error
 }
 var file_cluster_plugin_v1_plugin_proto_depIdxs = []int32{
 	3,  // 0: cluster.plugin.v1.OpenRequest.settings:type_name -> cluster.plugin.v1.Settings
@@ -1236,40 +1347,42 @@ var file_cluster_plugin_v1_plugin_proto_depIdxs = []int32{
 	7,  // 12: cluster.plugin.v1.Provider.Grants:input_type -> cluster.plugin.v1.RefRequest
 	6,  // 13: cluster.plugin.v1.Provider.Close:input_type -> cluster.plugin.v1.IDRequest
 	6,  // 14: cluster.plugin.v1.Session.Kubeconfig:input_type -> cluster.plugin.v1.IDRequest
-	13, // 15: cluster.plugin.v1.Session.HostObject:input_type -> cluster.plugin.v1.HostObjectRequest
+	14, // 15: cluster.plugin.v1.Session.HostObject:input_type -> cluster.plugin.v1.HostObjectRequest
 	6,  // 16: cluster.plugin.v1.Session.Nodes:input_type -> cluster.plugin.v1.IDRequest
-	6,  // 17: cluster.plugin.v1.Session.Close:input_type -> cluster.plugin.v1.IDRequest
-	1,  // 18: cluster.plugin.v1.Addon.Driver:input_type -> cluster.plugin.v1.DriverRequest
-	4,  // 19: cluster.plugin.v1.Addon.Open:input_type -> cluster.plugin.v1.OpenRequest
-	16, // 20: cluster.plugin.v1.Addon.Install:input_type -> cluster.plugin.v1.AddonRequest
-	16, // 21: cluster.plugin.v1.Addon.Status:input_type -> cluster.plugin.v1.AddonRequest
-	16, // 22: cluster.plugin.v1.Addon.Uninstall:input_type -> cluster.plugin.v1.AddonRequest
-	6,  // 23: cluster.plugin.v1.Addon.Outputs:input_type -> cluster.plugin.v1.IDRequest
-	6,  // 24: cluster.plugin.v1.Addon.Close:input_type -> cluster.plugin.v1.IDRequest
-	2,  // 25: cluster.plugin.v1.Provider.Driver:output_type -> cluster.plugin.v1.DriverInfo
-	5,  // 26: cluster.plugin.v1.Provider.Open:output_type -> cluster.plugin.v1.OpenReply
-	10, // 27: cluster.plugin.v1.Provider.Lookup:output_type -> cluster.plugin.v1.JSON
-	11, // 28: cluster.plugin.v1.Provider.Ensure:output_type -> cluster.plugin.v1.Progress
-	11, // 29: cluster.plugin.v1.Provider.Delete:output_type -> cluster.plugin.v1.Progress
-	12, // 30: cluster.plugin.v1.Provider.OpenSession:output_type -> cluster.plugin.v1.SessionData
-	10, // 31: cluster.plugin.v1.Provider.DescribeCluster:output_type -> cluster.plugin.v1.JSON
-	0,  // 32: cluster.plugin.v1.Provider.Grant:output_type -> cluster.plugin.v1.Empty
-	0,  // 33: cluster.plugin.v1.Provider.Revoke:output_type -> cluster.plugin.v1.Empty
-	10, // 34: cluster.plugin.v1.Provider.Grants:output_type -> cluster.plugin.v1.JSON
-	0,  // 35: cluster.plugin.v1.Provider.Close:output_type -> cluster.plugin.v1.Empty
-	15, // 36: cluster.plugin.v1.Session.Kubeconfig:output_type -> cluster.plugin.v1.KubeconfigReply
-	14, // 37: cluster.plugin.v1.Session.HostObject:output_type -> cluster.plugin.v1.HostObjectReply
-	10, // 38: cluster.plugin.v1.Session.Nodes:output_type -> cluster.plugin.v1.JSON
-	0,  // 39: cluster.plugin.v1.Session.Close:output_type -> cluster.plugin.v1.Empty
-	2,  // 40: cluster.plugin.v1.Addon.Driver:output_type -> cluster.plugin.v1.DriverInfo
-	5,  // 41: cluster.plugin.v1.Addon.Open:output_type -> cluster.plugin.v1.OpenReply
-	11, // 42: cluster.plugin.v1.Addon.Install:output_type -> cluster.plugin.v1.Progress
-	10, // 43: cluster.plugin.v1.Addon.Status:output_type -> cluster.plugin.v1.JSON
-	11, // 44: cluster.plugin.v1.Addon.Uninstall:output_type -> cluster.plugin.v1.Progress
-	10, // 45: cluster.plugin.v1.Addon.Outputs:output_type -> cluster.plugin.v1.JSON
-	0,  // 46: cluster.plugin.v1.Addon.Close:output_type -> cluster.plugin.v1.Empty
-	25, // [25:47] is the sub-list for method output_type
-	3,  // [3:25] is the sub-list for method input_type
+	6,  // 17: cluster.plugin.v1.Session.Docker:input_type -> cluster.plugin.v1.IDRequest
+	6,  // 18: cluster.plugin.v1.Session.Close:input_type -> cluster.plugin.v1.IDRequest
+	1,  // 19: cluster.plugin.v1.Addon.Driver:input_type -> cluster.plugin.v1.DriverRequest
+	4,  // 20: cluster.plugin.v1.Addon.Open:input_type -> cluster.plugin.v1.OpenRequest
+	17, // 21: cluster.plugin.v1.Addon.Install:input_type -> cluster.plugin.v1.AddonRequest
+	17, // 22: cluster.plugin.v1.Addon.Status:input_type -> cluster.plugin.v1.AddonRequest
+	17, // 23: cluster.plugin.v1.Addon.Uninstall:input_type -> cluster.plugin.v1.AddonRequest
+	6,  // 24: cluster.plugin.v1.Addon.Outputs:input_type -> cluster.plugin.v1.IDRequest
+	6,  // 25: cluster.plugin.v1.Addon.Close:input_type -> cluster.plugin.v1.IDRequest
+	2,  // 26: cluster.plugin.v1.Provider.Driver:output_type -> cluster.plugin.v1.DriverInfo
+	5,  // 27: cluster.plugin.v1.Provider.Open:output_type -> cluster.plugin.v1.OpenReply
+	10, // 28: cluster.plugin.v1.Provider.Lookup:output_type -> cluster.plugin.v1.JSON
+	11, // 29: cluster.plugin.v1.Provider.Ensure:output_type -> cluster.plugin.v1.Progress
+	11, // 30: cluster.plugin.v1.Provider.Delete:output_type -> cluster.plugin.v1.Progress
+	12, // 31: cluster.plugin.v1.Provider.OpenSession:output_type -> cluster.plugin.v1.SessionData
+	10, // 32: cluster.plugin.v1.Provider.DescribeCluster:output_type -> cluster.plugin.v1.JSON
+	0,  // 33: cluster.plugin.v1.Provider.Grant:output_type -> cluster.plugin.v1.Empty
+	0,  // 34: cluster.plugin.v1.Provider.Revoke:output_type -> cluster.plugin.v1.Empty
+	10, // 35: cluster.plugin.v1.Provider.Grants:output_type -> cluster.plugin.v1.JSON
+	0,  // 36: cluster.plugin.v1.Provider.Close:output_type -> cluster.plugin.v1.Empty
+	16, // 37: cluster.plugin.v1.Session.Kubeconfig:output_type -> cluster.plugin.v1.KubeconfigReply
+	15, // 38: cluster.plugin.v1.Session.HostObject:output_type -> cluster.plugin.v1.HostObjectReply
+	10, // 39: cluster.plugin.v1.Session.Nodes:output_type -> cluster.plugin.v1.JSON
+	13, // 40: cluster.plugin.v1.Session.Docker:output_type -> cluster.plugin.v1.DockerReply
+	0,  // 41: cluster.plugin.v1.Session.Close:output_type -> cluster.plugin.v1.Empty
+	2,  // 42: cluster.plugin.v1.Addon.Driver:output_type -> cluster.plugin.v1.DriverInfo
+	5,  // 43: cluster.plugin.v1.Addon.Open:output_type -> cluster.plugin.v1.OpenReply
+	11, // 44: cluster.plugin.v1.Addon.Install:output_type -> cluster.plugin.v1.Progress
+	10, // 45: cluster.plugin.v1.Addon.Status:output_type -> cluster.plugin.v1.JSON
+	11, // 46: cluster.plugin.v1.Addon.Uninstall:output_type -> cluster.plugin.v1.Progress
+	10, // 47: cluster.plugin.v1.Addon.Outputs:output_type -> cluster.plugin.v1.JSON
+	0,  // 48: cluster.plugin.v1.Addon.Close:output_type -> cluster.plugin.v1.Empty
+	26, // [26:49] is the sub-list for method output_type
+	3,  // [3:26] is the sub-list for method input_type
 	3,  // [3:3] is the sub-list for extension type_name
 	3,  // [3:3] is the sub-list for extension extendee
 	0,  // [0:3] is the sub-list for field type_name
@@ -1290,7 +1403,7 @@ func file_cluster_plugin_v1_plugin_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_cluster_plugin_v1_plugin_proto_rawDesc), len(file_cluster_plugin_v1_plugin_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   18,
+			NumMessages:   19,
 			NumExtensions: 0,
 			NumServices:   3,
 		},

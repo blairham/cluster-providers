@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/blairham/stack-spec/backends"
+	"github.com/blairham/stack-spec/engine"
 
 	"github.com/blairham/cluster-providers/cluster"
 )
@@ -207,5 +208,62 @@ func TestAddToChecksBackendsAgainstTheSameNamesAndOptions(t *testing.T) {
 	// Adding the same names again reports every clash.
 	if err := reg.AddTo(br); err == nil {
 		t.Error("adding the same drivers twice reported nothing")
+	}
+}
+
+// dockerDriver is a fakeDriver whose providers make docker sessions.
+type dockerDriver struct{ *fakeDriver }
+
+func (dockerDriver) SessionKind() engine.SessionKind { return engine.SessionDocker }
+
+func TestAddToNamesTheSessionKind(t *testing.T) {
+	reg := cluster.NewRegistry()
+	plain := &fakeDriver{name: "kube", noOptions: true}
+	docker := dockerDriver{&fakeDriver{name: "daemon", noOptions: true}}
+	for _, d := range []cluster.Driver{plain, docker} {
+		if err := reg.Register(d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := cluster.SessionKindOf(plain); got != engine.SessionKubernetes {
+		t.Errorf("SessionKindOf(a plain driver) = %q", got)
+	}
+	if got := cluster.SessionKindOf(docker); got != engine.SessionDocker {
+		t.Errorf("SessionKindOf(a docker driver) = %q", got)
+	}
+	br := backends.NewRegistry()
+	for _, e := range []backends.Entry{
+		{Name: "k8s"},
+		{Name: "compose", Sessions: []backends.SessionKind{backends.SessionDocker}},
+	} {
+		if err := br.AddEngine(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := reg.AddTo(br); err != nil {
+		t.Fatal(err)
+	}
+	resolve := func(eng, prov string) error {
+		f, err := backends.Decode("backends.yaml", []byte(
+			"backends:\n  x: { engine: "+eng+", cluster: { provider: "+prov+" } }\ndefault: x\n",
+		))
+		if err != nil {
+			return err
+		}
+		_, err = backends.Resolve(backends.Input{Project: f}, br)
+		return err
+	}
+	if err := resolve("compose", "daemon"); err != nil {
+		t.Errorf("a docker engine on a docker provider: %v", err)
+	}
+	if err := resolve("k8s", "kube"); err != nil {
+		t.Errorf("a kubernetes engine on a kubernetes provider: %v", err)
+	}
+	var ske *backends.SessionKindError
+	if err := resolve("k8s", "daemon"); !errors.As(err, &ske) || ske.Session != backends.SessionDocker {
+		t.Errorf("a kubernetes engine on a docker provider = %v, want a *backends.SessionKindError", err)
+	}
+	if err := resolve("compose", "kube"); !errors.As(err, &ske) {
+		t.Errorf("a docker engine on a kubernetes provider = %v, want a *backends.SessionKindError", err)
 	}
 }
