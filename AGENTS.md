@@ -26,13 +26,14 @@ decisions).
 
 | Path | Module | What it is |
 | --- | --- | --- |
-| `cluster/` | main | the contract: `Provider`, `Session`, `Capabilities`, grants, typed errors, `Driver` and `Registry`; `LayeredDriver` and `Registry.OpenOn` for a provider opened on a host; `Event`, `WithProgress` and `Report`, the progress of long operations carried in the context; `NodeAccess`, the optional session interface naming a local cluster's node containers |
+| `cluster/` | main | the contract: `Provider`, `Session`, `Capabilities`, grants, typed errors, `Driver` and `Registry`; `LayeredDriver` and `Registry.OpenOn` for a provider opened on a host; `Event`, `WithProgress` and `Report`, the progress of long operations carried in the context; `NodeAccess`, the optional session interface naming a local cluster's node containers; `KindedDriver` and `SessionKindOf`, a driver whose sessions are not Kubernetes ones (stack-spec's `engine.SessionDocker`: `engine.DockerSession`s whose `Kubeconfig` is `engine.ErrNotKubernetes`), which `Registry.AddTo` names in the backends entry so `Resolve` refuses an engine, vcluster layer or add-on that cannot use them |
 | `existing/` | main | provider for a kubeconfig context the caller names |
 | `kind/` | main | provider for kind clusters, through the kind Go library; `Options.Mounts` are host directories every node mounts, and its sessions offer `NodeAccess` |
 | `slot/` | main | the Lease-per-slot claim primitive |
 | `addon/` | main | the add-on interface; `Driver` and `Registry`, opening add-ons by name from options like providers, and `Registry.AddTo`, which registers them with a backends registry; `Outputter`, the optional interface for the values and stand-in services an add-on offers |
 | `addons/prometheus/`, `addons/standins/` | main | add-ons with plain manifests, each with a `Driver` |
-| `conformance/` | main | the suite every provider runs against itself; `Addon`, the suite every add-on runs |
+| `conformance/` | main | the suite every provider runs against itself, by its driver's session kind (a docker session answers the Docker API's ping); `Addon`, the suite every add-on runs |
+| `internal/dockerapi/`, `internal/dockertest/` | main | the few Docker Engine API reads this module makes, on the standard library (unix, tcp, tcp with verified TLS; ssh and npipe refused), and a fake daemon for tests |
 | `chart/` | own | renders a vendored Helm chart to objects; no releases, no fetching |
 | `vcluster/` | own | the layered provider, its `Exposure`, and `Options.Values` (chart values merged over its own; an owned virtual cluster is applied again when they change); `Driver()`, a `cluster.LayeredDriver` whose `DriverOptions` choose the exposure as data (port-forward, load-balancer, or a slot of a pool with per-slot address and node port), so a backend's `vcluster:` configures it |
 | `k3s/` | own | provider for k3s clusters, one server in one docker container, through the docker Engine API |
@@ -101,7 +102,8 @@ module; `modules_test.go` fails when a module is missing from `go.work`, the pac
 - **One contract, two ways to run it.** A provider or add-on is written once against `cluster.Driver`
   or `addon.Driver`; `plugin/serve` runs it as a plugin binary and `plugin/dial` makes the launched
   plugin an ordinary driver again, on plugin-registry's shared host. Over the wire a cluster is
-  plain data (names, ID, capabilities, a kubeconfig minted per use, node access); the domain values
+  plain data (names, ID, capabilities, a kubeconfig minted per use, node access, and the session
+  kind, with a docker session's endpoint and TLS material through the `Docker` rpc); the domain values
   travel as the JSON of the Go types, so they gain fields without a protocol change. Typed errors,
   progress events and a layered driver's host (served back on the broker) cross the wire. A
   breaking change is a new protocol version; regenerate `pluginv1` with protoc, protoc-gen-go

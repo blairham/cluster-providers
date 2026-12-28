@@ -52,6 +52,8 @@ service Session {
   rpc HostObject(HostObjectRequest) returns (HostObjectReply);
   // Nodes returns a cluster.Nodes, for a session with node access.
   rpc Nodes(IDRequest) returns (JSON);
+  // Docker returns the Docker endpoint of a session of kind docker.
+  rpc Docker(IDRequest) returns (DockerReply);
   // Close closes the session and the host session it owns.
   rpc Close(IDRequest) returns (Empty);
 }
@@ -83,6 +85,10 @@ message DriverInfo {
   bytes options_schema = 2;
   // layered is true for a cluster.LayeredDriver.
   bool layered = 3;
+  // session_kind is the stack-spec engine.SessionKind of the sessions the
+  // driver's providers make, for a cluster.KindedDriver; empty means
+  // kubernetes.
+  string session_kind = 4;
 }
 
 // Settings are cluster.Settings.
@@ -167,6 +173,21 @@ message SessionData {
   // service serves the session; zero means the connection the data came
   // on.
   uint32 broker_id = 7;
+  // kind is the session's stack-spec engine.SessionKind; empty means
+  // kubernetes. A session of kind docker is reached through Docker, and
+  // its Kubeconfig fails with not-kubernetes.
+  string kind = 8;
+}
+
+// DockerReply is a stack-spec engine.DockerEndpoint.
+message DockerReply {
+  string host = 1;
+  // tls is true for a TLS endpoint, whose PEM material follows; an empty
+  // tls_ca means the system roots.
+  bool tls = 2;
+  bytes tls_ca = 3;
+  bytes tls_cert = 4;
+  bytes tls_key = 5;
 }
 
 message HostObjectRequest {
@@ -194,7 +215,7 @@ message AddonRequest {
 // and its fields.
 message Error {
   // kind is one of not-found, not-owned, unsupported, insecure, no-owner,
-  // options, capabilities, unknown-provider, unknown-addon.
+  // options, capabilities, unknown-provider, unknown-addon, not-kubernetes.
   string kind = 1;
   // json is the typed error's fields.
   bytes json = 2;

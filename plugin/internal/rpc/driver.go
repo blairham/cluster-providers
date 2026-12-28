@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"reflect"
 
+	"github.com/blairham/stack-spec/engine"
 	goplugin "github.com/hashicorp/go-plugin"
 	"google.golang.org/grpc"
 
@@ -96,6 +97,7 @@ type remoteDriver struct {
 	client pluginv1.ProviderClient
 	schema *plugin.Schema
 	name   string
+	kind   engine.SessionKind
 }
 
 // layeredDriver is a layered provider plugin's driver.
@@ -113,7 +115,9 @@ func NewProviderDriver(ctx context.Context, c *Conn) (cluster.Driver, error) {
 	if err != nil {
 		return nil, err
 	}
-	d := &remoteDriver{conn: c, client: client, schema: schema, name: info.GetName()}
+	d := &remoteDriver{
+		conn: c, client: client, schema: schema, name: info.GetName(), kind: engine.SessionKind(info.GetSessionKind()),
+	}
 	if info.GetLayered() {
 		return layeredDriver{d}, nil
 	}
@@ -121,6 +125,15 @@ func NewProviderDriver(ctx context.Context, c *Conn) (cluster.Driver, error) {
 }
 
 func (d *remoteDriver) Name() string { return d.name }
+
+// SessionKind implements cluster.KindedDriver: the kind the plugin reported,
+// kubernetes when it named none.
+func (d *remoteDriver) SessionKind() engine.SessionKind {
+	if d.kind == "" {
+		return engine.SessionKubernetes
+	}
+	return d.kind
+}
 
 // Options returns new raw options checked against the plugin's schema, or
 // nil when the plugin takes none.

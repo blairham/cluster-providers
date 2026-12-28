@@ -3,7 +3,7 @@ module github.com/blairham/cluster-providers/runtime
 go 1.27.5
 
 require (
-	github.com/blairham/cluster-providers v0.5.0
+	github.com/blairham/cluster-providers v0.6.0
 	github.com/blairham/cluster-providers/plugin v0.0.0
 	github.com/blairham/plugin-registry v0.5.0
 	github.com/blairham/stack-spec v0.4.0

@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/blairham/stack-spec/backends"
+	"github.com/blairham/stack-spec/engine"
 )
 
 // Driver makes providers of one kind. A provider package exports a function
@@ -38,6 +39,26 @@ type Driver interface {
 type LayeredDriver interface {
 	Driver
 	OpenOn(ctx context.Context, host Provider, hostRef Ref, options any, s Settings) (Provider, error)
+}
+
+// KindedDriver is a [Driver] whose providers make sessions of a kind other
+// than Kubernetes, such as docker sessions. Its sessions are
+// [engine.KindedSession]s of that kind, and for [engine.SessionDocker]
+// [engine.DockerSession]s, whose Kubeconfig returns
+// [engine.ErrNotKubernetes]. A driver that is not one makes Kubernetes
+// sessions.
+type KindedDriver interface {
+	Driver
+	SessionKind() engine.SessionKind
+}
+
+// SessionKindOf is the kind of session d's providers make:
+// [KindedDriver.SessionKind], or [engine.SessionKubernetes].
+func SessionKindOf(d Driver) engine.SessionKind {
+	if k, ok := d.(KindedDriver); ok && k.SessionKind() != "" {
+		return k.SessionKind()
+	}
+	return engine.SessionKubernetes
 }
 
 // Settings are what every provider is given besides its own options: the
@@ -217,7 +238,9 @@ func (r *Registry) Names() []string {
 // cluster provider, so backends.yaml and flags are checked against the same
 // names and options schemas. A [LayeredDriver] is not a backend's cluster
 // provider: the one named "vcluster" is registered as the options of the
-// backend's vcluster layer, and any other is left out. It adds every driver
+// backend's vcluster layer, and any other is left out. A [KindedDriver]'s
+// entry names its session kind, so Resolve refuses an engine or a vcluster
+// layer that cannot use its sessions. It adds every driver
 // it can and reports every one it could not.
 func (r *Registry) AddTo(b *backends.Registry) error {
 	var errs []error
@@ -228,6 +251,9 @@ func (r *Registry) AddTo(b *backends.Registry) error {
 			continue
 		}
 		e := backends.Entry{Name: name}
+		if k := SessionKindOf(d); k != engine.SessionKubernetes {
+			e.Session = backends.SessionKind(k)
+		}
 		if d.Options() != nil {
 			e.Options = d.Options
 		}

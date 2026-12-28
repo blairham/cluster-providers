@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"sync"
 
+	"github.com/blairham/stack-spec/engine"
 	goplugin "github.com/hashicorp/go-plugin"
 	"go.yaml.in/yaml/v3"
 	"google.golang.org/grpc"
@@ -80,6 +81,9 @@ func (s *ProviderServer) Driver(context.Context, *pluginv1.DriverRequest) (*plug
 	}
 	info := &pluginv1.DriverInfo{Name: s.driver.Name()}
 	_, info.Layered = s.driver.(cluster.LayeredDriver)
+	if k := cluster.SessionKindOf(s.driver); k != engine.SessionKubernetes {
+		info.SessionKind = string(k)
+	}
 	schema, err := schemaOf(s.driver.Options())
 	if err != nil {
 		return nil, toStatus(err)

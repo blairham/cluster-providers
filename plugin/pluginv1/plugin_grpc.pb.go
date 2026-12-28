@@ -552,6 +552,7 @@ const (
 	Session_Kubeconfig_FullMethodName = "/cluster.plugin.v1.Session/Kubeconfig"
 	Session_HostObject_FullMethodName = "/cluster.plugin.v1.Session/HostObject"
 	Session_Nodes_FullMethodName      = "/cluster.plugin.v1.Session/Nodes"
+	Session_Docker_FullMethodName     = "/cluster.plugin.v1.Session/Docker"
 	Session_Close_FullMethodName      = "/cluster.plugin.v1.Session/Close"
 )
 
@@ -567,6 +568,8 @@ type SessionClient interface {
 	HostObject(ctx context.Context, in *HostObjectRequest, opts ...grpc.CallOption) (*HostObjectReply, error)
 	// Nodes returns a cluster.Nodes, for a session with node access.
 	Nodes(ctx context.Context, in *IDRequest, opts ...grpc.CallOption) (*JSON, error)
+	// Docker returns the Docker endpoint of a session of kind docker.
+	Docker(ctx context.Context, in *IDRequest, opts ...grpc.CallOption) (*DockerReply, error)
 	// Close closes the session and the host session it owns.
 	Close(ctx context.Context, in *IDRequest, opts ...grpc.CallOption) (*Empty, error)
 }
@@ -609,6 +612,16 @@ func (c *sessionClient) Nodes(ctx context.Context, in *IDRequest, opts ...grpc.C
 	return out, nil
 }
 
+func (c *sessionClient) Docker(ctx context.Context, in *IDRequest, opts ...grpc.CallOption) (*DockerReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DockerReply)
+	err := c.cc.Invoke(ctx, Session_Docker_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *sessionClient) Close(ctx context.Context, in *IDRequest, opts ...grpc.CallOption) (*Empty, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(Empty)
@@ -631,6 +644,8 @@ type SessionServer interface {
 	HostObject(context.Context, *HostObjectRequest) (*HostObjectReply, error)
 	// Nodes returns a cluster.Nodes, for a session with node access.
 	Nodes(context.Context, *IDRequest) (*JSON, error)
+	// Docker returns the Docker endpoint of a session of kind docker.
+	Docker(context.Context, *IDRequest) (*DockerReply, error)
 	// Close closes the session and the host session it owns.
 	Close(context.Context, *IDRequest) (*Empty, error)
 	mustEmbedUnimplementedSessionServer()
@@ -651,6 +666,9 @@ func (UnimplementedSessionServer) HostObject(context.Context, *HostObjectRequest
 }
 func (UnimplementedSessionServer) Nodes(context.Context, *IDRequest) (*JSON, error) {
 	return nil, status.Error(codes.Unimplemented, "method Nodes not implemented")
+}
+func (UnimplementedSessionServer) Docker(context.Context, *IDRequest) (*DockerReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method Docker not implemented")
 }
 func (UnimplementedSessionServer) Close(context.Context, *IDRequest) (*Empty, error) {
 	return nil, status.Error(codes.Unimplemented, "method Close not implemented")
@@ -730,6 +748,24 @@ func _Session_Nodes_Handler(srv interface{}, ctx context.Context, dec func(inter
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Session_Docker_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(IDRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SessionServer).Docker(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Session_Docker_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SessionServer).Docker(ctx, req.(*IDRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _Session_Close_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(IDRequest)
 	if err := dec(in); err != nil {
@@ -766,6 +802,10 @@ var Session_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Nodes",
 			Handler:    _Session_Nodes_Handler,
+		},
+		{
+			MethodName: "Docker",
+			Handler:    _Session_Docker_Handler,
 		},
 		{
 			MethodName: "Close",

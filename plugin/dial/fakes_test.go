@@ -37,6 +37,8 @@ func servePlugin() bool {
 		serve.Provider(&memDriver{st: &memState{owners: map[string]string{"theirs": "someone-else"}}})
 	case "layer":
 		serve.Provider(layerDriver{})
+	case "daemon":
+		serve.Provider(daemonDriver{})
 	case "existing":
 		serve.Provider(existing.Driver())
 	case "kind":

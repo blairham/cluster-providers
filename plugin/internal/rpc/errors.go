@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 
+	"github.com/blairham/stack-spec/engine"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -30,6 +31,7 @@ const (
 	kindCapabilities    = "capabilities"
 	kindUnknownProvider = "unknown-provider"
 	kindUnknownAddon    = "unknown-addon"
+	kindNotKubernetes   = "not-kubernetes"
 )
 
 // typedError is one typed error the protocol carries: how to find it in an
@@ -126,8 +128,13 @@ func toStatus(err error) error {
 			break
 		}
 	}
-	if detail == nil && errors.Is(err, cluster.ErrNoOwner) {
+	switch {
+	case detail != nil:
+	case errors.Is(err, cluster.ErrNoOwner):
 		detail, code = &pluginv1.Error{Kind: kindNoOwner}, codes.InvalidArgument
+	case errors.Is(err, engine.ErrNotKubernetes):
+		detail, code = &pluginv1.Error{Kind: kindNotKubernetes}, codes.FailedPrecondition
+	default:
 	}
 	st := status.New(code, err.Error())
 	if detail != nil {
@@ -171,8 +178,12 @@ func fromStatus(err error) error {
 		if !ok {
 			continue
 		}
-		if e.GetKind() == kindNoOwner {
+		switch e.GetKind() {
+		case kindNoOwner:
 			re.typed = cluster.ErrNoOwner
+		case kindNotKubernetes:
+			re.typed = engine.ErrNotKubernetes
+		default:
 		}
 		for _, te := range typedErrors() {
 			if te.kind != e.GetKind() {

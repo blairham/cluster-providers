@@ -11,6 +11,7 @@ import (
 	"io"
 
 	"github.com/blairham/stack-spec/backends"
+	"github.com/blairham/stack-spec/engine"
 	"go.yaml.in/yaml/v3"
 
 	"github.com/blairham/cluster-providers/addon"
@@ -125,8 +126,12 @@ func (rt *Runtime) cluster(ctx context.Context, b Backend, e *Env) error {
 	r := b.Resolved
 	s := rt.Settings()
 	name := r.Provider.Value
-	if _, err := rt.Provider(ctx, name); err != nil {
+	d, err := rt.Provider(ctx, name)
+	if err != nil {
 		return err
+	}
+	if k := cluster.SessionKindOf(d); r.VCluster.Value && k != engine.SessionKubernetes {
+		return fmt.Errorf("runtime: the vcluster layer needs a kubernetes host, but provider %q makes %s sessions", name, k)
 	}
 	p, err := rt.providers.Open(ctx, name, r.ProviderOptions.Value, s)
 	if err != nil {
@@ -165,6 +170,10 @@ func (rt *Runtime) install(ctx context.Context, b Backend, e *Env) error {
 	choices := b.Addons
 	if choices == nil {
 		choices = AddonChoices(b.Resolved)
+	}
+	if k := engine.KindOf(e.Session); len(choices) > 0 && k != engine.SessionKubernetes {
+		return fmt.Errorf("runtime: add-on %q needs a kubernetes cluster, but provider %q makes %s sessions",
+			choices[0].Name, e.Session.Cluster().Provider, k)
 	}
 	for _, c := range choices {
 		a, err := rt.openAddon(ctx, c)

@@ -7,9 +7,11 @@
 //
 // It checks what the contract promises: Lookup of a missing cluster is a
 // typed not-found and creates nothing; Ensure is idempotent; an unowned
-// cluster is neither adopted nor deleted unless asked; a session reaches the
-// API server with TLS verified, satisfies engine.Session, reports a stable
-// ID and closes cleanly; Delete removes only what it owns; the options
+// cluster is neither adopted nor deleted unless asked; a session is of the
+// kind the driver names ([cluster.SessionKindOf]), reaches the API server
+// with TLS verified (or, for a docker session, answers the Docker API's
+// ping and refuses Kubeconfig with engine.ErrNotKubernetes), satisfies
+// engine.Session, reports a stable ID and closes cleanly; Delete removes only what it owns; the options
 // schema registers and refuses unknown options. A check whose feature the
 // provider does not offer, such as creating clusters or granting roles, is
 // skipped, never passed.
@@ -43,6 +45,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/blairham/cluster-providers/cluster"
+	"github.com/blairham/cluster-providers/internal/dockerapi"
 )
 
 // Harness is what [Provider] needs from the provider under test.
@@ -365,8 +368,56 @@ func (r *run) identity(t *testing.T, s cluster.Session) {
 	}
 }
 
-// reaches checks that the session reaches the API server over verified TLS.
-func (*run) reaches(ctx context.Context, t *testing.T, s cluster.Session) {
+// reaches checks that the session is of the kind the driver says and
+// reaches what it connects to: a Kubernetes API server over verified TLS,
+// or a Docker API.
+func (r *run) reaches(ctx context.Context, t *testing.T, s cluster.Session) {
+	t.Helper()
+	want := cluster.SessionKindOf(r.h.Driver)
+	if got := engine.KindOf(s); got != want {
+		t.Fatalf("the session is of kind %q, but the driver says its sessions are %q", got, want)
+	}
+	switch want {
+	case engine.SessionKubernetes:
+		reachesKubernetes(ctx, t, s)
+	case engine.SessionDocker:
+		reachesDocker(ctx, t, s)
+	default:
+		t.Errorf("the driver names session kind %q, which the suite does not know", want)
+	}
+}
+
+// reachesDocker checks a docker session: its endpoint answers the Docker
+// API's ping, and it is not a Kubernetes cluster.
+func reachesDocker(ctx context.Context, t *testing.T, s cluster.Session) {
+	t.Helper()
+	ds, ok := s.(engine.DockerSession)
+	if !ok {
+		t.Fatal("a session of kind docker is not an engine.DockerSession")
+	}
+	ep, err := ds.Docker(ctx)
+	if err != nil {
+		t.Fatalf("Docker: %v", err)
+	}
+	if ep.Host == "" {
+		t.Fatal("Docker returned no host")
+	}
+	c, err := dockerapi.New(ep)
+	if err != nil {
+		t.Fatalf("the session's endpoint %q: %v", ep.Host, err)
+	}
+	defer c.Close()
+	if err = c.Ping(ctx); err != nil {
+		t.Errorf("the session does not reach the Docker API at %s: %v", ep.Host, err)
+	}
+	if _, err = s.Kubeconfig(ctx); !errors.Is(err, engine.ErrNotKubernetes) {
+		t.Errorf("Kubeconfig on a docker session = %v, want engine.ErrNotKubernetes", err)
+	}
+}
+
+// reachesKubernetes checks that the session reaches the API server over
+// verified TLS.
+func reachesKubernetes(ctx context.Context, t *testing.T, s cluster.Session) {
 	t.Helper()
 	cfg, err := cluster.RESTConfig(ctx, s)
 	if err != nil {
