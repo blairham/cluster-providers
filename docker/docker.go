@@ -13,15 +13,32 @@
 // with a [*cluster.NotOwnedError]. Every read pings the daemon, so an
 // unreachable one is an error, not a missing cluster.
 //
-// The endpoint is [Options.Host], else DOCKER_HOST from [cluster.Settings]
-// Env (never the process's own environment), else the local socket
-// unix:///var/run/docker.sock. TLS material is [Options.TLS], else, when
-// Settings.Env sets DOCKER_TLS_VERIFY, ca.pem, cert.pem and key.pem in
-// DOCKER_CERT_PATH, which must then be set too. unix and tcp endpoints are
-// supported; ssh and npipe are refused. TLS is always verified, and an
-// endpoint on another machine without TLS is refused, since its traffic,
-// the containers' secrets included, would cross the network in the clear.
-// DOCKER_CONTEXT and Docker's config files are not read.
+// The endpoint is, in order, the first of:
+//
+//  1. [Options.Host];
+//  2. DOCKER_HOST from [cluster.Settings] Env (never the process's own
+//     environment), with TLS material from DOCKER_TLS_VERIFY and
+//     DOCKER_CERT_PATH;
+//  3. the Docker context DOCKER_CONTEXT names;
+//  4. the Docker context currentContext names in $DOCKER_CONFIG/config.json
+//     ($HOME/.docker/config.json when DOCKER_CONFIG is unset; both from
+//     Settings.Env);
+//  5. the local socket unix:///var/run/docker.sock ([DefaultHost]).
+//
+// A context resolves through Docker's context store under DOCKER_CONFIG:
+// the docker endpoint's Host in contexts/meta/<sha256 of the name>/meta.json,
+// and ca.pem, cert.pem and key.pem in contexts/tls/<sha256 of the
+// name>/docker when they are there. The context "default" means the local
+// socket. A named context that does not exist is an error naming it, never a
+// fallback, and so is one that skips TLS verification. Docker's config and
+// context store are only read, never written.
+//
+// TLS material is [Options.TLS], else a context's, else, when Settings.Env
+// sets DOCKER_TLS_VERIFY, ca.pem, cert.pem and key.pem in DOCKER_CERT_PATH,
+// which must then be set too. unix and tcp endpoints are supported; ssh and
+// npipe are refused. TLS is always verified, and an endpoint on another
+// machine without TLS is refused, since its traffic, the containers' secrets
+// included, would cross the network in the clear.
 package docker
 
 import (
@@ -43,8 +60,8 @@ import (
 // Name returns the provider's registered name: "docker".
 func Name() string { return "docker" }
 
-// DefaultHost is the endpoint used when neither the options nor DOCKER_HOST
-// name one.
+// DefaultHost is the endpoint used when neither the options, DOCKER_HOST
+// nor a Docker context name one.
 func DefaultHost() string { return "unix:///var/run/docker.sock" }
 
 // DefaultName is the daemon's cluster name when [Options.Name] is empty.
@@ -54,7 +71,8 @@ func DefaultName() string { return "default" }
 type Options struct {
 	// Host is the Docker API endpoint, as DOCKER_HOST spells it:
 	// unix:///path or tcp://host:port. Empty means DOCKER_HOST from the
-	// settings' Env, then [DefaultHost].
+	// settings' Env, then the Docker context (DOCKER_CONTEXT, then
+	// currentContext in Docker's config), then [DefaultHost].
 	Host string `yaml:"host" long:"host" value-name:"URL" description:"Docker API endpoint (unix:// or tcp://)"`
 	// Name is the daemon's cluster name. Empty means [DefaultName].
 	Name string `yaml:"name" long:"name" value-name:"NAME" description:"cluster name the daemon answers to"`
@@ -98,12 +116,21 @@ func (driver) Open(_ context.Context, options any, s cluster.Settings) (cluster.
 }
 
 // New returns the provider for the daemon o names, reading DOCKER_HOST,
-// DOCKER_TLS_VERIFY and DOCKER_CERT_PATH from env (the settings' Env) for
-// what o leaves out. It reads the TLS files once, here.
+// DOCKER_TLS_VERIFY, DOCKER_CERT_PATH, DOCKER_CONTEXT, DOCKER_CONFIG and
+// HOME from env (the settings' Env) for what o leaves out. It reads Docker's
+// config, its context store and the TLS files once, here.
 func New(o Options, env []string) (cluster.Provider, error) {
 	vars := lookup(env)
 	if o.Host == "" {
 		o.Host = vars["DOCKER_HOST"]
+	}
+	var problems []string
+	var ctx *dockerContext
+	if o.Host == "" {
+		ctx, problems = fromContext(vars)
+		if ctx != nil {
+			o.Host = ctx.host
+		}
 	}
 	if o.Host == "" {
 		o.Host = DefaultHost()
@@ -111,9 +138,10 @@ func New(o Options, env []string) (cluster.Provider, error) {
 	if o.Name == "" {
 		o.Name = DefaultName()
 	}
-	var problems []string
 	tlsFiles := o.TLS
-	if tlsFiles.empty() && vars["DOCKER_TLS_VERIFY"] != "" {
+	if tlsFiles.empty() && ctx != nil {
+		tlsFiles = ctx.tls
+	} else if tlsFiles.empty() && vars["DOCKER_TLS_VERIFY"] != "" {
 		dir := vars["DOCKER_CERT_PATH"]
 		switch {
 		case dir == "":

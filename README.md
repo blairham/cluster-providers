@@ -127,7 +127,10 @@ exceptions, forced by third-party code, are in [the providers reference](docs/re
 - A kubeconfig whose user runs an exec credential plugin runs it with the embedding program's
   environment.
 - `docker` attaches only: it never creates or deletes a daemon, and supports unix and tcp
-  endpoints only (ssh and npipe are refused, and plain tcp to another machine too).
+  endpoints only (ssh and npipe are refused, and plain tcp to another machine too). With no
+  `host` it reads, in order, `DOCKER_HOST`, `DOCKER_CONTEXT`, then the `currentContext` in
+  Docker's config (`$DOCKER_CONFIG`, else `$HOME/.docker`), all from `Settings.Env`, and falls
+  back to `unix:///var/run/docker.sock`.
 - `eks` attaches by default and creates only with `create: true`; it runs against a real cluster
   only in a manual or nightly workflow.
 - `kube/apply` is a standalone copy of `internal/apply` that the main module has not moved to yet.
