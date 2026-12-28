@@ -72,20 +72,20 @@ const (
 type Options struct {
 	// Owner marks what the add-on creates ([cluster.OwnerLabel]).
 	// Required.
-	Owner string
+	Owner string `yaml:"-"`
 	// Namespace holds Chaos Mesh. Empty means "chaos-mesh".
-	Namespace string
+	Namespace string `yaml:"namespace"`
 	// SocketPath is the container runtime's socket on the nodes. Empty
 	// means containerd's own, "/run/containerd/containerd.sock". The daemon
 	// mounts its directory and connects only when it injects a fault, so a
 	// path with no socket in it is found then, not by Install.
-	SocketPath string
+	SocketPath string `yaml:"socketPath"`
 	// Nodes limits the chaos daemon to these nodes. Empty means every
 	// node.
-	Nodes []string
+	Nodes []string `yaml:"nodes"`
 	// Timeout bounds how long Install waits for Chaos Mesh. Zero means ten
 	// minutes.
-	Timeout time.Duration
+	Timeout time.Duration `yaml:"timeout"`
 }
 
 func (o Options) withDefaults() Options {

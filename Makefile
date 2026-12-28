@@ -3,7 +3,8 @@
 # The repository holds more than one Go module: the main one and those that
 # carry heavy dependencies (the Helm SDK), so a consumer of the main module
 # never pulls them. Every target runs in each.
-MODULES := . chart vcluster k3s eks kube addons/chaosmesh plugin runtime
+MODULES := . chart vcluster k3s eks kube addons/chaosmesh plugin runtime \
+	plugins/k3s plugins/vcluster plugins/eks plugins/chaosmesh
 
 all: build
 

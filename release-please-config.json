@@ -67,7 +67,11 @@
         "kube",
         "addons/chaosmesh",
         "plugin",
-        "runtime"
+        "runtime",
+        "plugins/k3s",
+        "plugins/vcluster",
+        "plugins/eks",
+        "plugins/chaosmesh"
       ]
     },
     "chart": {
@@ -107,6 +111,26 @@
     },
     "runtime": {
       "component": "runtime",
+      "include-component-in-tag": true,
+      "tag-separator": "/"
+    },
+    "plugins/k3s": {
+      "component": "plugins/k3s",
+      "include-component-in-tag": true,
+      "tag-separator": "/"
+    },
+    "plugins/vcluster": {
+      "component": "plugins/vcluster",
+      "include-component-in-tag": true,
+      "tag-separator": "/"
+    },
+    "plugins/eks": {
+      "component": "plugins/eks",
+      "include-component-in-tag": true,
+      "tag-separator": "/"
+    },
+    "plugins/chaosmesh": {
+      "component": "plugins/chaosmesh",
       "include-component-in-tag": true,
       "tag-separator": "/"
     }
