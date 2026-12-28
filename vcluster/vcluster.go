@@ -14,7 +14,8 @@
 // namespace, and the cluster-scoped objects it made, only when they do.
 //
 // The API server is reached through an [Exposure]: a port-forward by
-// default, the host's own LoadBalancer, or a slot from a pool. Whichever it
+// default, the host's own LoadBalancer, a slot from a pool, or a fixed node
+// port the caller fronts at an address of its own. Whichever it
 // is, TLS is verified against the virtual cluster's own CA, read from the
 // host; skip-verify is never a fallback.
 //
@@ -76,6 +77,12 @@ type Options struct {
 	// NamespacePrefix prefixes the host namespace of each virtual cluster,
 	// "<prefix><name>". Empty means "vcluster-".
 	NamespacePrefix string
+	// Namespace, when set, is the exact host namespace of the virtual
+	// cluster, whatever its name, in place of NamespacePrefix: one virtual
+	// cluster per provider, such as one that already exists in a known
+	// namespace and is adopted ([cluster.Request.Adopt]). Setting both is
+	// an error.
+	Namespace string
 	// Timeout bounds how long Ensure waits for a new virtual cluster to
 	// run. Zero means five minutes.
 	Timeout time.Duration
@@ -99,10 +106,15 @@ func New(host cluster.Provider, hostRef cluster.Ref, o Options, s cluster.Settin
 	if host == nil {
 		return nil, &cluster.OptionsError{Provider: Name(), Problems: []string{"no host provider"}}
 	}
+	if o.Namespace != "" && o.NamespacePrefix != "" {
+		return nil, &cluster.OptionsError{Provider: Name(), Problems: []string{
+			"namespace and namespacePrefix are both set: choose one",
+		}}
+	}
 	if o.Exposure == nil {
 		o.Exposure = PortForward()
 	}
-	if o.NamespacePrefix == "" {
+	if o.NamespacePrefix == "" && o.Namespace == "" {
 		o.NamespacePrefix = "vcluster-"
 	}
 	if o.Timeout == 0 {
@@ -122,7 +134,11 @@ type provider struct {
 func (*provider) Name() string { return Name() }
 
 func (p *provider) instance(ref cluster.Ref) Instance {
-	return Instance{Name: ref.Name, Namespace: p.opts.NamespacePrefix + ref.Name, Service: ref.Name}
+	ns := p.opts.Namespace
+	if ns == "" {
+		ns = p.opts.NamespacePrefix + ref.Name
+	}
+	return Instance{Name: ref.Name, Namespace: ns, Service: ref.Name}
 }
 
 func checkName(ref cluster.Ref) error {
@@ -193,7 +209,9 @@ func (p *provider) Lookup(ctx context.Context, ref cluster.Ref) (*cluster.Info, 
 
 // Ensure installs the virtual cluster and waits for it to run, or returns
 // it when this caller owns it. A namespace this caller does not own is
-// refused unless req.Adopt, which relabels it.
+// refused unless req.Adopt, which relabels it and then applies it as an
+// owned virtual cluster whose values have changed, so it is reached through
+// this provider's exposure.
 func (p *provider) Ensure(ctx context.Context, req cluster.Request) (*cluster.Info, error) {
 	if err := checkName(req.Ref); err != nil {
 		return nil, err
@@ -211,7 +229,10 @@ func (p *provider) Ensure(ctx context.Context, req cluster.Request) (*cluster.In
 	case err == nil && !req.Adopt:
 		return nil, &cluster.NotOwnedError{Provider: Name(), Ref: req.Ref, Owner: info.Owner}
 	case err == nil:
-		return p.adopt(ctx, hs, hc, req.Ref)
+		if info, err = p.adopt(ctx, hs, hc, req.Ref); err != nil {
+			return nil, err
+		}
+		return p.update(ctx, hs, hc, req.Ref, info)
 	case !errors.Is(err, cluster.ErrNotFound):
 		return nil, err
 	}

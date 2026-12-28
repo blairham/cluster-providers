@@ -44,7 +44,7 @@ jobs:
     needs: changes
     runs-on: ubuntu-latest
     env:
-      PLUGIN_REGISTRY: github.com/blairham/plugin-registry/cmd/plugin-registry@v0.5.0
+      PLUGIN_REGISTRY: github.com/blairham/plugin-registry/cmd/plugin-registry@v0.7.0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: needs.changes.outputs.code == 'true'

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -288,4 +289,72 @@ func (s slotExposure) Release(ctx context.Context, host cluster.Session, vc Inst
 		return err
 	}
 	return c.Release(ctx)
+}
+
+// NodePort returns an exposure through a fixed node port on the host that
+// the caller already fronts at address, host:port, such as a proxy of its
+// own on its loopback ("127.0.0.1:41234"). The API server's Service is a
+// NodePort on nodePort, its certificate names address's host, and sessions
+// dial https://address. It claims nothing, so Release frees nothing.
+func NodePort(nodePort int, address string) Exposure {
+	return nodePortExposure{nodePort: nodePort, address: address, kube: hostKube}
+}
+
+type nodePortExposure struct {
+	kube     func(context.Context, cluster.Session) (kubernetes.Interface, error)
+	address  string
+	nodePort int
+}
+
+func (nodePortExposure) Name() string { return "node-port" }
+
+// host is the host part of the address, which the certificate must name.
+func (e nodePortExposure) host() (string, error) {
+	h, _, err := net.SplitHostPort(e.address)
+	if err != nil || h == "" {
+		return "", fmt.Errorf("the address %q is not host:port", e.address)
+	}
+	return h, nil
+}
+
+func (e nodePortExposure) Prepare(context.Context, cluster.Session, Instance) (*Plan, error) {
+	h, err := e.host()
+	if err != nil {
+		return nil, err
+	}
+	return &Plan{ServiceType: "NodePort", NodePort: e.nodePort, SANs: []string{h}}, nil
+}
+
+// Connect checks that the API server's Service serves the node port the
+// address fronts, so a virtual cluster installed some other way fails here,
+// naming both ports, rather than at the first request through the address.
+func (e nodePortExposure) Connect(ctx context.Context, host cluster.Session, vc Instance) (*Connection, error) {
+	h, err := e.host()
+	if err != nil {
+		return nil, err
+	}
+	kube, err := e.kube(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	svc, err := kube.CoreV1().Services(vc.Namespace).Get(ctx, vc.Service, metav1.GetOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("the API server Service: %w", err)
+	}
+	if got := int(httpsNodePort(svc)); got != e.nodePort {
+		return nil, fmt.Errorf("the API server Service %s serves node port %d, not %d", vc.Service, got, e.nodePort)
+	}
+	return &Connection{Server: "https://" + e.address, ServerName: h}, nil
+}
+
+func (nodePortExposure) Release(context.Context, cluster.Session, Instance) error { return nil }
+
+// httpsNodePort is the node port of the Service's "https" port, or zero.
+func httpsNodePort(svc *corev1.Service) int32 {
+	for _, p := range svc.Spec.Ports {
+		if p.Name == "https" {
+			return p.NodePort
+		}
+	}
+	return 0
 }
