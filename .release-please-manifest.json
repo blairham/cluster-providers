@@ -1,1 +1,1 @@
-{".":"0.3.0","chart":"0.0.0","vcluster":"0.1.0","k3s":"0.0.0","eks":"0.0.1","addons/chaosmesh":"0.0.0"}
+{".":"0.4.0","chart":"0.0.0","vcluster":"0.2.0","k3s":"0.1.0","eks":"0.1.0","addons/chaosmesh":"0.1.0","kube":"0.0.0","plugin":"0.0.0","runtime":"0.0.0"}

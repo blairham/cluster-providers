@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.0](https://github.com/blairham/cluster-providers/compare/k3s/v0.0.0...k3s/v0.1.0) (2026-12-28)
+
+
+### Added
+
+* **cluster:** progress events, an add-on registry and layered drivers ([#43](https://github.com/blairham/cluster-providers/issues/43)) ([9ad88de](https://github.com/blairham/cluster-providers/commit/9ad88de1c93fdd1761807163f5836b3e0c23bf0b)), closes [#37](https://github.com/blairham/cluster-providers/issues/37)
+
 ## 0.0.0 (2026-12-26)
 
 
