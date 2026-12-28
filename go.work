@@ -8,6 +8,10 @@ use (
 	./k3s
 	./kube
 	./plugin
+	./plugins/chaosmesh
+	./plugins/eks
+	./plugins/k3s
+	./plugins/vcluster
 	./runtime
 	./vcluster
 )
