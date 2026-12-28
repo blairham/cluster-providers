@@ -1,0 +1,202 @@
+// SPDX-FileCopyrightText: 2026 Blair Hamilton
+// SPDX-License-Identifier: Apache-2.0
+
+// Package runtime brings a resolved backend up: it opens the backend's
+// cluster provider (compiled in, or a plugin it launches), layers a vcluster
+// on it when the backend asks for one, and installs the add-ons the caller
+// chose. Every tool that runs on a cluster from backends.yaml does this the
+// same way through it.
+//
+// A caller resolves the backend with stack-spec first, applying the command
+// line and environment overrides there (backends.Override); the runtime takes
+// the result as it is and has no override API of its own.
+package runtime
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"sync"
+
+	"github.com/blairham/plugin-registry/launch"
+	"github.com/blairham/stack-spec/backends"
+
+	"github.com/blairham/cluster-providers/addon"
+	"github.com/blairham/cluster-providers/addons/prometheus"
+	"github.com/blairham/cluster-providers/addons/standins"
+	"github.com/blairham/cluster-providers/cluster"
+	"github.com/blairham/cluster-providers/existing"
+	"github.com/blairham/cluster-providers/kind"
+	"github.com/blairham/cluster-providers/plugin/dial"
+)
+
+// Source finds a plugin's binary by its address, such as
+// "cluster/provider/vcluster". plugin-registry's *host.Host is one: it
+// resolves the address against the program's lock, verifies the artifact and
+// returns the cached binary.
+type Source interface {
+	Plugin(ctx context.Context, address string) (string, error)
+}
+
+// The address types of the plugins the runtime launches.
+const (
+	ProviderType = "cluster/provider"
+	AddonType    = "cluster/addon"
+)
+
+// Options configure a [Runtime]. Nothing in them is read from the process:
+// the caller passes its environment and directories in.
+type Options struct {
+	// Providers are the compiled-in cluster providers. Nil means kind and
+	// existing. Plugins the runtime launches are registered in it.
+	Providers *cluster.Registry
+	// Addons are the compiled-in add-ons. Nil means prometheus and
+	// standins. Plugins the runtime launches are registered in it.
+	Addons *addon.Registry
+	// Plugins finds the binaries of providers and add-ons that are not
+	// compiled in. Nil means compiled-in only.
+	Plugins Source
+	// Progress receives the progress of long operations. Optional.
+	Progress cluster.ProgressFunc
+	// Stderr receives the plugins' own stderr. Nil discards it.
+	Stderr io.Writer
+	// Tool names the program, in plugin errors: "kind-compose".
+	Tool string
+	// Owner marks what the runtime creates; required.
+	Owner string
+	// StateDir is where providers may keep files. Optional.
+	StateDir string
+	// SocketDir is where plugins' sockets are made. Optional.
+	SocketDir string
+	// Env is the whole environment of every child process: the plugins and
+	// what providers start. The process's own is never inherited.
+	Env []string
+}
+
+// Runtime brings backends up. It is safe for concurrent use; Close stops
+// the plugins it launched.
+type Runtime struct {
+	providers *cluster.Registry
+	addons    *addon.Registry
+	mgr       *launch.Manager
+	o         Options
+	mu        sync.Mutex
+}
+
+// New returns a runtime.
+func New(o Options) (*Runtime, error) {
+	if o.Owner == "" {
+		return nil, cluster.ErrNoOwner
+	}
+	rt := &Runtime{o: o, providers: o.Providers, addons: o.Addons}
+	if rt.providers == nil {
+		rt.providers = cluster.NewRegistry()
+		for _, d := range []cluster.Driver{kind.Driver(), existing.Driver()} {
+			if err := rt.providers.Register(d); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if rt.addons == nil {
+		rt.addons = addon.NewRegistry()
+		for _, d := range []addon.Driver{prometheus.Driver(), standins.Driver()} {
+			if err := rt.addons.Register(d); err != nil {
+				return nil, err
+			}
+		}
+	}
+	stderr := o.Stderr
+	if stderr == nil {
+		stderr = io.Discard
+	}
+	rt.mgr = launch.New(launch.Options{Host: o.Tool, Stderr: stderr, SocketDir: o.SocketDir, Env: o.Env})
+	return rt, nil
+}
+
+// Close stops every plugin the runtime launched. Environments still open
+// stop working.
+func (rt *Runtime) Close() error {
+	rt.mgr.Close()
+	return nil
+}
+
+// Settings are what the runtime gives every provider and add-on.
+func (rt *Runtime) Settings() cluster.Settings {
+	return cluster.Settings{Owner: rt.o.Owner, StateDir: rt.o.StateDir, Env: rt.o.Env}
+}
+
+// Provider returns the named provider's driver: the compiled-in one, or
+// else the plugin at cluster/provider/<name>, launched and registered on
+// first use.
+func (rt *Runtime) Provider(ctx context.Context, name string) (cluster.Driver, error) {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	if d, err := rt.providers.Driver(name); err == nil {
+		return d, nil
+	} else if rt.o.Plugins == nil {
+		return nil, err
+	}
+	addr := ProviderType + "/" + name
+	path, err := rt.o.Plugins.Plugin(ctx, addr)
+	if err != nil {
+		return nil, fmt.Errorf("provider %q: %w", name, err)
+	}
+	d, err := dial.Provider(ctx, rt.mgr, launch.Spec{Path: path, Name: addr})
+	if err != nil {
+		return nil, fmt.Errorf("provider %q: %w", name, err)
+	}
+	if d.Name() != name {
+		return nil, fmt.Errorf("provider %q: the plugin at %s is %q", name, addr, d.Name())
+	}
+	if err := rt.providers.Register(d); err != nil {
+		return nil, err
+	}
+	return d, nil
+}
+
+// Addon returns the named add-on's driver, as [Runtime.Provider] does, from
+// cluster/addon/<name>.
+func (rt *Runtime) Addon(ctx context.Context, name string) (addon.Driver, error) {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	if d, err := rt.addons.Driver(name); err == nil {
+		return d, nil
+	} else if rt.o.Plugins == nil {
+		return nil, err
+	}
+	addr := AddonType + "/" + name
+	path, err := rt.o.Plugins.Plugin(ctx, addr)
+	if err != nil {
+		return nil, fmt.Errorf("add-on %q: %w", name, err)
+	}
+	d, err := dial.Addon(ctx, rt.mgr, launch.Spec{Path: path, Name: addr})
+	if err != nil {
+		return nil, fmt.Errorf("add-on %q: %w", name, err)
+	}
+	if d.Name() != name {
+		return nil, fmt.Errorf("add-on %q: the plugin at %s is %q", name, addr, d.Name())
+	}
+	if err := rt.addons.Register(d); err != nil {
+		return nil, err
+	}
+	return d, nil
+}
+
+// AddTo registers the runtime's providers with a stack-spec backends
+// registry, so backends.yaml and flags are checked against them: the
+// compiled-in ones, and the plugins named in plugins, launched to learn
+// their options. Name "vcluster" among them to allow a backend's vcluster
+// layer. Call it before backends.Resolve.
+func (rt *Runtime) AddTo(ctx context.Context, b *backends.Registry, plugins ...string) error {
+	var errs []error
+	for _, name := range plugins {
+		if _, err := rt.Provider(ctx, name); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	errs = append(errs, rt.providers.AddTo(b))
+	return errors.Join(errs...)
+}

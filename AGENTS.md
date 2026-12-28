@@ -40,6 +40,7 @@ decisions).
 | `addons/chaosmesh/` | own | the Chaos Mesh add-on, from its vendored chart |
 | `plugin/` | own | the plugin protocol: the `cluster/provider` and `cluster/addon` families (protocol 1), `RawOptions` checked against the `Schema` a plugin reports, the gRPC definition (`proto/`, generated into `pluginv1/`), `serve` (a driver as a plugin binary) and `dial` (a launched plugin as a driver) |
 | `kube/` | own | standalone helpers on client-go alone: `kubeconfig` (a per-environment file store, and explicit export into a named kubeconfig file), `client` (a REST config from kubeconfig bytes), `apply` (server-side apply and label-scoped removal), `wait` (rollouts, namespaces, conditions) and `lock` (a cross-process file lock) |
+| `runtime/` | own | brings a resolved stack-spec backend up and down: the provider (compiled in, or the plugin `cluster/provider/<name>` a `Source` such as plugin-registry's host finds), a vcluster layered on a named or shared host, and add-ons (`cluster/addon/<name>`) with their outputs; `AddTo` registers the providers and named plugins with a backends registry before `Resolve`. Overrides are stack-spec's `backends.Override`, applied before `Up` |
 
 The modules other than the main one carry what the main one must not: the Helm SDK, (`k3s`) the
 docker Engine API client, or (`eks`) the AWS SDK. `kube` is the exception: it does not require the

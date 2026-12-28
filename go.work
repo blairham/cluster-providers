@@ -8,5 +8,6 @@ use (
 	./k3s
 	./kube
 	./plugin
+	./runtime
 	./vcluster
 )
