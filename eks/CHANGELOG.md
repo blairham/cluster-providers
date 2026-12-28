@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.0](https://github.com/blairham/cluster-providers/compare/eks/v0.0.1...eks/v0.1.0) (2026-12-28)
+
+
+### Added
+
+* **cluster:** progress events, an add-on registry and layered drivers ([#43](https://github.com/blairham/cluster-providers/issues/43)) ([9ad88de](https://github.com/blairham/cluster-providers/commit/9ad88de1c93fdd1761807163f5836b3e0c23bf0b)), closes [#37](https://github.com/blairham/cluster-providers/issues/37)
+* **eks:** opt-in create and delete ([#45](https://github.com/blairham/cluster-providers/issues/45)) ([99bac98](https://github.com/blairham/cluster-providers/commit/99bac982ef68fab44520a7fd2160cf7774afa2c5)), closes [#42](https://github.com/blairham/cluster-providers/issues/42)
+
 ## [0.0.1](https://github.com/blairham/cluster-providers/compare/eks/v0.0.0...eks/v0.0.1) (2026-12-26)
 
 

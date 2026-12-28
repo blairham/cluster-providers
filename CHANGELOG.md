@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.4.0](https://github.com/blairham/cluster-providers/compare/v0.3.0...v0.4.0) (2026-12-28)
+
+
+### Added
+
+* **cluster:** progress events, an add-on registry and layered drivers ([#43](https://github.com/blairham/cluster-providers/issues/43)) ([9ad88de](https://github.com/blairham/cluster-providers/commit/9ad88de1c93fdd1761807163f5836b3e0c23bf0b)), closes [#37](https://github.com/blairham/cluster-providers/issues/37)
+* **eks:** opt-in create and delete ([#45](https://github.com/blairham/cluster-providers/issues/45)) ([99bac98](https://github.com/blairham/cluster-providers/commit/99bac982ef68fab44520a7fd2160cf7774afa2c5)), closes [#42](https://github.com/blairham/cluster-providers/issues/42)
+* **kube:** kubeconfig store and export, apply, wait and cross-process locks ([#46](https://github.com/blairham/cluster-providers/issues/46)) ([e1527d8](https://github.com/blairham/cluster-providers/commit/e1527d80e3bee2f9e9275571364e1d777a12f981))
+* **plugin:** a wire protocol and SDK for providers and add-ons ([#48](https://github.com/blairham/cluster-providers/issues/48)) ([b1c0325](https://github.com/blairham/cluster-providers/commit/b1c032590fedabbc21f2583b172f263887c701af)), closes [#39](https://github.com/blairham/cluster-providers/issues/39)
+* **runtime:** bring a resolved backend up and down ([#49](https://github.com/blairham/cluster-providers/issues/49)) ([6bca61a](https://github.com/blairham/cluster-providers/commit/6bca61adea1d4ee4c21ea67878b17a2757b5a165))
+* **vcluster:** a driver whose options choose the exposure ([#44](https://github.com/blairham/cluster-providers/issues/44)) ([05ec825](https://github.com/blairham/cluster-providers/commit/05ec825a55437cd53e218bc5bc9bb73325301ef5)), closes [#38](https://github.com/blairham/cluster-providers/issues/38)
+
 ## [0.3.0](https://github.com/blairham/cluster-providers/compare/v0.2.0...v0.3.0) (2026-12-26)
 
 

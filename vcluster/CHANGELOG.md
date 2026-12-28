@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.0](https://github.com/blairham/cluster-providers/compare/vcluster/v0.1.0...vcluster/v0.2.0) (2026-12-28)
+
+
+### Added
+
+* **cluster:** progress events, an add-on registry and layered drivers ([#43](https://github.com/blairham/cluster-providers/issues/43)) ([9ad88de](https://github.com/blairham/cluster-providers/commit/9ad88de1c93fdd1761807163f5836b3e0c23bf0b)), closes [#37](https://github.com/blairham/cluster-providers/issues/37)
+* **vcluster:** a driver whose options choose the exposure ([#44](https://github.com/blairham/cluster-providers/issues/44)) ([05ec825](https://github.com/blairham/cluster-providers/commit/05ec825a55437cd53e218bc5bc9bb73325301ef5)), closes [#38](https://github.com/blairham/cluster-providers/issues/38)
+
 ## [0.1.0](https://github.com/blairham/cluster-providers/compare/vcluster/v0.0.0...vcluster/v0.1.0) (2026-12-26)
 
 
