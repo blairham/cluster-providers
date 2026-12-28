@@ -185,3 +185,75 @@ func TestDriverOpensOnlyOnAHost(t *testing.T) {
 		t.Errorf("OpenOn without an owner: %v", err)
 	}
 }
+
+func TestDriverOpensANodePortExposureInAnExactNamespaceFromABackend(t *testing.T) {
+	_, opts := resolveVCluster(t, `
+default: remote
+backends:
+  remote:
+    cluster: {provider: host}
+    engine: web
+    vcluster:
+      namespace: team-a
+      exposure:
+        type: node-port
+        nodePort: 30443
+        address: "127.0.0.1:41234"
+`)
+	d, ok := opts.(*DriverOptions)
+	if !ok {
+		t.Fatalf("vcluster options are %T", opts)
+	}
+	o, err := d.Options()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, ok := o.Exposure.(nodePortExposure)
+	if !ok {
+		t.Fatalf("exposure %T, want the node-port exposure", o.Exposure)
+	}
+	if e.nodePort != 30443 || e.address != "127.0.0.1:41234" || e.Name() != ExposureNodePort {
+		t.Errorf("exposure %+v", e)
+	}
+	if o.Namespace != "team-a" || o.NamespacePrefix != "" {
+		t.Errorf("options %+v", o)
+	}
+}
+
+func TestDriverNodePortAndNamespaceOptionsAreChecked(t *testing.T) {
+	good := ExposureOptions{Type: ExposureNodePort, NodePort: 30443, Address: "127.0.0.1:41234"}
+	if _, err := (DriverOptions{Exposure: good}).Options(); err != nil {
+		t.Fatalf("good node-port options refused: %v", err)
+	}
+	with := func(f func(*ExposureOptions)) ExposureOptions {
+		e := good
+		f(&e)
+		return e
+	}
+	for _, c := range []struct {
+		name string
+		want string
+		d    DriverOptions
+	}{
+		{"no node port", "exposure.nodePort is not set", DriverOptions{Exposure: with(func(e *ExposureOptions) { e.NodePort = 0 })}},
+		{"no address", "exposure.address is not set", DriverOptions{Exposure: with(func(e *ExposureOptions) { e.Address = "" })}},
+		{"node port low", "outside 30000 to 32767", DriverOptions{Exposure: with(func(e *ExposureOptions) { e.NodePort = 8443 })}},
+		{"node port high", "outside 30000 to 32767", DriverOptions{Exposure: with(func(e *ExposureOptions) { e.NodePort = 32768 })}},
+		{"address without port", "not host:port", DriverOptions{Exposure: with(func(e *ExposureOptions) { e.Address = "127.0.0.1" })}},
+		{"address without host", "not host:port", DriverOptions{Exposure: with(func(e *ExposureOptions) { e.Address = ":41234" })}},
+		{"address port zero", "not host:port", DriverOptions{Exposure: with(func(e *ExposureOptions) { e.Address = "127.0.0.1:0" })}},
+		{"settings without node-port", "not \"node-port\"", DriverOptions{Exposure: with(func(e *ExposureOptions) { e.Type = "" })}},
+		{"namespace and prefix", "namespace and namespacePrefix", DriverOptions{Namespace: "team-a", NamespacePrefix: "stack-"}},
+	} {
+		_, err := c.d.Options()
+		var oe *cluster.OptionsError
+		if !errors.As(err, &oe) || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want an options error saying %q", c.name, err, c.want)
+		}
+	}
+	// Both missing are both reported.
+	_, err := DriverOptions{Exposure: ExposureOptions{Type: ExposureNodePort}}.Options()
+	if err == nil || !strings.Contains(err.Error(), "nodePort") || !strings.Contains(err.Error(), "address") {
+		t.Errorf("neither set: %v, want both named", err)
+	}
+}

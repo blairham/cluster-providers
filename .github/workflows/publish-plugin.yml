@@ -30,7 +30,7 @@ concurrency:
 env:
   # The plugin-registry release that publishes; go.sum's checksum database
   # pins its content.
-  PLUGIN_REGISTRY: github.com/blairham/plugin-registry/cmd/plugin-registry@v0.5.0
+  PLUGIN_REGISTRY: github.com/blairham/plugin-registry/cmd/plugin-registry@v0.7.0
   PROTOCOL: '1' # plugin.ProtocolVersion of both families
 
 jobs:

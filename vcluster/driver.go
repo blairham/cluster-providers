@@ -6,6 +6,7 @@ package vcluster
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/url"
 	"strconv"
 	"strings"
@@ -20,10 +21,11 @@ const (
 	ExposurePortForward  = "port-forward"
 	ExposureLoadBalancer = "load-balancer"
 	ExposureSlot         = "slot"
+	ExposureNodePort     = "node-port"
 )
 
-// The node port range a slot's node port must fall in: the Kubernetes
-// default.
+// The node port range a slot's or the node-port exposure's node port must
+// fall in: the Kubernetes default.
 const (
 	minNodePort = 30000
 	maxNodePort = 32767
@@ -39,6 +41,10 @@ type DriverOptions struct {
 	// NamespacePrefix prefixes each virtual cluster's host namespace.
 	// Empty means "vcluster-".
 	NamespacePrefix string `yaml:"namespacePrefix"`
+	// Namespace is the exact host namespace the virtual cluster lives in,
+	// in place of NamespacePrefix and its name ([Options.Namespace]).
+	// Setting both is an error.
+	Namespace string `yaml:"namespace"`
 	// Timeout bounds how long Ensure waits for a new virtual cluster to
 	// run, such as "10m". Zero means five minutes.
 	Timeout time.Duration `yaml:"timeout"`
@@ -48,9 +54,16 @@ type DriverOptions struct {
 type ExposureOptions struct {
 	// Slot configures the "slot" exposure, and only it.
 	Slot *SlotOptions `yaml:"slot"`
-	// Type is "port-forward" (the default when empty), "load-balancer" or
-	// "slot".
+	// Type is "port-forward" (the default when empty), "load-balancer",
+	// "slot" or "node-port".
 	Type string `yaml:"type"`
+	// Address is where the caller reaches NodePort, as host:port, such as
+	// "127.0.0.1:41234": the "node-port" exposure's, and only its. The
+	// caller fronts the node port itself, such as with its own proxy.
+	Address string `yaml:"address"`
+	// NodePort is the host node port of the API server's Service: the
+	// "node-port" exposure's, and only its.
+	NodePort int `yaml:"nodePort"`
 }
 
 // SlotOptions configure the "slot" exposure: a pool of addresses a load
@@ -117,15 +130,28 @@ func (d DriverOptions) Options() (Options, error) {
 	if d.Timeout < 0 {
 		problems = append(problems, "timeout is negative")
 	}
+	if d.Namespace != "" && d.NamespacePrefix != "" {
+		problems = append(problems, "namespace and namespacePrefix are both set: choose one")
+	}
 	if len(problems) > 0 {
 		return Options{}, &cluster.OptionsError{Provider: Name(), Problems: problems}
 	}
-	return Options{Exposure: exp, NamespacePrefix: d.NamespacePrefix, Timeout: d.Timeout, Values: d.Values}, nil
+	return Options{
+		Exposure:        exp,
+		NamespacePrefix: d.NamespacePrefix,
+		Namespace:       d.Namespace,
+		Timeout:         d.Timeout,
+		Values:          d.Values,
+	}, nil
 }
 
 func (e ExposureOptions) exposure() (Exposure, []string) {
 	if e.Slot != nil && e.Type != ExposureSlot {
 		return nil, []string{fmt.Sprintf("exposure.slot is set but exposure.type is %q, not %q", e.Type, ExposureSlot)}
+	}
+	if (e.NodePort != 0 || e.Address != "") && e.Type != ExposureNodePort {
+		return nil, []string{fmt.Sprintf("exposure.nodePort or exposure.address is set but exposure.type is %q, not %q",
+			e.Type, ExposureNodePort)}
 	}
 	switch e.Type {
 	case "", ExposurePortForward:
@@ -137,10 +163,40 @@ func (e ExposureOptions) exposure() (Exposure, []string) {
 			return nil, []string{"exposure.type is slot but exposure.slot is not set"}
 		}
 		return e.Slot.exposure()
+	case ExposureNodePort:
+		if problems := checkNodePort(e.NodePort, e.Address); len(problems) > 0 {
+			return nil, problems
+		}
+		return NodePort(e.NodePort, e.Address), nil
 	default:
-		return nil, []string{fmt.Sprintf("unknown exposure.type %q (want %s, %s or %s)",
-			e.Type, ExposurePortForward, ExposureLoadBalancer, ExposureSlot)}
+		return nil, []string{fmt.Sprintf("unknown exposure.type %q (want %s, %s, %s or %s)",
+			e.Type, ExposurePortForward, ExposureLoadBalancer, ExposureSlot, ExposureNodePort)}
 	}
+}
+
+// checkNodePort lists every problem with the node-port exposure's options.
+func checkNodePort(nodePort int, address string) []string {
+	var problems []string
+	switch {
+	case nodePort == 0:
+		problems = append(problems, "exposure.type is node-port but exposure.nodePort is not set")
+	case nodePort < minNodePort || nodePort > maxNodePort:
+		problems = append(
+			problems,
+			fmt.Sprintf("exposure.nodePort %d is outside %d to %d", nodePort, minNodePort, maxNodePort),
+		)
+	}
+	if address == "" {
+		problems = append(problems, "exposure.type is node-port but exposure.address is not set")
+	} else if host, port, err := net.SplitHostPort(address); err != nil || host == "" || !validPort(port) {
+		problems = append(problems, fmt.Sprintf("exposure.address %q is not host:port", address))
+	}
+	return problems
+}
+
+func validPort(s string) bool {
+	n, err := strconv.Atoi(s)
+	return err == nil && n >= 1 && n <= 65535
 }
 
 func (s SlotOptions) exposure() (Exposure, []string) {

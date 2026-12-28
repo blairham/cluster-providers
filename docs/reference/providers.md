@@ -116,10 +116,32 @@ host with `Registry.OpenOn`, and configured by a backend's `vcluster:`.
 
 | Option | |
 |---|---|
-| `exposure` | How the virtual cluster is reached: `type` `port-forward` (the default), `load-balancer` or `slot` (a slot of a pool, with `slot:` options for its per-slot address and node port). |
+| `exposure` | How the virtual cluster is reached: `type` `port-forward` (the default), `load-balancer`, `slot` (a slot of a pool, with `slot:` options for its per-slot address and node port) or `node-port` (below). |
 | `values` | Chart values merged over its own; an owned virtual cluster is applied again when they change. |
-| `namespacePrefix` | The prefix of the host namespace it lives in. |
+| `namespacePrefix` | The prefix of the host namespace it lives in, before its name. Empty means `vcluster-`. |
+| `namespace` | The exact host namespace it lives in, whatever its name, in place of `namespacePrefix` (setting both is an error). Use it to adopt a virtual cluster that already runs in a known namespace: `Ensure` with `Adopt` labels it as owned and applies it with these options; without `Adopt` it is refused, and `Delete` refuses it until it is owned. |
 | `timeout` | How long to wait for it. |
+
+The `node-port` exposure is for a caller that fronts a fixed node port on the host with an address
+of its own, such as a proxy on its loopback. `exposure.nodePort` (required, 30000 to 32767) is the
+node port of the API server's Service, which becomes a NodePort Service on it, and
+`exposure.address` (required, `host:port`) is where the caller reaches that node port. The API
+server's certificate carries the address's host as an extra SAN, and sessions dial
+`https://<address>`, verified against the virtual cluster's CA. Opening a session checks that the
+Service serves that node port. It claims nothing, so deleting frees nothing more.
+
+```yaml
+backends:
+  local:
+    cluster: {provider: kind}
+    engine: web
+    vcluster:
+      namespace: team-a
+      exposure:
+        type: node-port
+        nodePort: 30443
+        address: "127.0.0.1:41234"
+```
 
 ## Add-ons
 

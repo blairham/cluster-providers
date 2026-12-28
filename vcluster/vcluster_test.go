@@ -114,13 +114,19 @@ type world struct {
 // soon as its StatefulSet is applied.
 func setup(t *testing.T, owner string) *world {
 	t.Helper()
+	return setupWith(t, owner, nil)
+}
+
+// setupWith is setup with options edit changes, given the world so they
+// can use its fakes.
+func setupWith(t *testing.T, owner string, edit func(*world, *Options)) *world {
+	t.Helper()
 	w := &world{kube: fake.NewClientset(), host: &fakeHost{}, exp: &fakeExposure{}}
-	prov, err := New(
-		w.host,
-		cluster.Ref{Name: "h"},
-		Options{Exposure: w.exp, Timeout: 10 * time.Second},
-		cluster.Settings{Owner: owner},
-	)
+	o := Options{Exposure: w.exp, Timeout: 10 * time.Second}
+	if edit != nil {
+		edit(w, &o)
+	}
+	prov, err := New(w.host, cluster.Ref{Name: "h"}, o, cluster.Settings{Owner: owner})
 	if err != nil {
 		t.Fatal(err)
 	}
