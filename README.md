@@ -39,7 +39,7 @@ provider.
 | `vcluster` | a virtual cluster layered on any other provider's cluster, reached through a pluggable exposure |
 | add-ons | Chaos Mesh, Prometheus and service stand-ins, installable on any provider's cluster |
 | plugins | `plugin/serve` runs a provider or add-on as a plugin binary and `plugin/dial` makes it a driver again; `k3s`, `vcluster`, `eks` and `chaosmesh` are published as plugins |
-| `runtime` | brings a resolved stack-spec backend up and down: provider, vcluster layer and add-ons |
+| `runtime` | brings a resolved stack-spec backend up and down: provider, vcluster layer and add-ons; and the stack engines, compiled in or plugins |
 | `kube` | standalone client-go helpers: a per-environment kubeconfig store and export, REST config, server-side apply, waits, a file lock |
 | conformance | a test suite every provider runs against itself |
 
@@ -98,7 +98,11 @@ process), and works through the `cluster.Provider`:
 `cluster.Registry.AddTo` registers the providers with a stack-spec `backends.Registry`, so a
 `backends.yaml` can choose one; `runtime.Up` then brings the resolved backend up, provider,
 vcluster layer and add-ons together. A provider compiled into the tool and one launched as a
-plugin are the same `cluster.Driver` to the caller.
+plugin are the same `cluster.Driver` to the caller. Stack engines work the same way:
+`runtime.Options.Engines` are the compiled-in ones, and `Runtime.Engine` launches the plugin
+`stack/engine/<name>` (stack-spec's engine plugin protocol) for any other. `AddTo` registers every
+engine with the session kinds it runs on, so a backend whose engine runs on docker sessions alone
+resolves to the `docker` provider with no cluster.
 
 The library never touches the process: no environment reads, standard streams, exits, working
 directory or home directory, and the current kube context is never changed. Two documented

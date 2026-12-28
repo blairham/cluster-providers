@@ -20,9 +20,11 @@ import (
 	"testing"
 
 	"github.com/blairham/stack-spec/backends"
+	"github.com/blairham/stack-spec/engine"
 
 	"github.com/blairham/cluster-providers/addon"
 	"github.com/blairham/cluster-providers/cluster"
+	"github.com/blairham/cluster-providers/docker"
 	"github.com/blairham/cluster-providers/existing"
 	"github.com/blairham/cluster-providers/internal/kubetest"
 	"github.com/blairham/cluster-providers/runtime"
@@ -59,7 +61,10 @@ func (l *links) Plugin(_ context.Context, address string) (string, error) {
 	defer l.mu.Unlock()
 	l.asked = append(l.asked, address)
 	_, name, _ := strings.Cut(
-		strings.TrimPrefix(strings.TrimPrefix(address, runtime.ProviderType), runtime.AddonType),
+		strings.TrimPrefix(
+			strings.TrimPrefix(strings.TrimPrefix(address, runtime.ProviderType), runtime.AddonType),
+			runtime.EngineType,
+		),
 		"/",
 	)
 	path := filepath.Join(l.dir, name)
@@ -100,6 +105,24 @@ type fixture struct {
 
 func newFixture(t *testing.T, plugins ...string) fixture {
 	t.Helper()
+	return newFixtureOf(t, nil, nil, plugins...)
+}
+
+// newFixtureWith is newFixture with compiled-in engines, and the docker
+// provider beside the in-memory one, for an engine that needs no cluster.
+func newFixtureWith(t *testing.T, engines []engine.Driver, plugins ...string) fixture {
+	t.Helper()
+	reg := engine.NewRegistry()
+	for _, d := range engines {
+		if err := reg.Register(d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return newFixtureOf(t, reg, []cluster.Driver{docker.Driver()}, plugins...)
+}
+
+func newFixtureOf(t *testing.T, engines *engine.Registry, more []cluster.Driver, plugins ...string) fixture {
+	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
 	t.Setenv("KUBECONFIG", filepath.Join(dir, "absent"))
@@ -109,9 +132,14 @@ func newFixture(t *testing.T, plugins ...string) fixture {
 	if err := errors.Join(providers.Register(f.mem), addons.Register(noteDriver{log: f.notes})); err != nil {
 		t.Fatal(err)
 	}
+	for _, d := range more {
+		if err := providers.Register(d); err != nil {
+			t.Fatal(err)
+		}
+	}
 	rt, err := runtime.New(runtime.Options{
 		Tool: "runtime-test", Owner: "test", Providers: providers, Addons: addons,
-		Plugins: f.links, Progress: f.ev.add,
+		Plugins: f.links, Progress: f.ev.add, Engines: engines,
 	})
 	if err != nil {
 		t.Fatal(err)

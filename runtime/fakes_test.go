@@ -43,6 +43,8 @@ func servePlugin() bool {
 		serve.Addon(misnamedDriver{})
 	case "credential":
 		credential()
+	case "compose":
+		serveEngine()
 	default:
 		return false
 	}
