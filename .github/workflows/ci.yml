@@ -97,11 +97,20 @@ jobs:
           go-version-file: go.mod
           check-latest: true
           cache: true
+      # Includes a cluster with a local registry: an image pushed to it from
+      # the runner, a pod run from it, and the registry gone with the
+      # cluster. Both must pass, not skip.
       - name: Create, open and delete a kind cluster
         if: needs.changes.outputs.code == 'true'
         env:
           CLUSTER_PROVIDERS_REAL_KIND: "1"
-        run: go test -race -count=1 -run '^TestReal' -v ./...
+        run: |
+          set -euo pipefail
+          go test -race -count=1 -run '^TestReal' -v ./... 2>&1 | tee "$RUNNER_TEMP/kind.log"
+          grep -q '^--- PASS: TestRealCluster ' "$RUNNER_TEMP/kind.log"
+          grep -q '^--- PASS: TestRealRegistry ' "$RUNNER_TEMP/kind.log"
+          # Nothing the kind tests made may outlive them.
+          test -z "$(docker ps -aq --filter name=cp-real)"
       - name: Create, open and delete a virtual cluster on kind
         if: needs.changes.outputs.code == 'true'
         working-directory: vcluster
