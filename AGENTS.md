@@ -34,7 +34,7 @@ decisions).
 | `addons/prometheus/`, `addons/standins/` | main | add-ons with plain manifests, each with a `Driver` |
 | `conformance/` | main | the suite every provider runs against itself; `Addon`, the suite every add-on runs |
 | `chart/` | own | renders a vendored Helm chart to objects; no releases, no fetching |
-| `vcluster/` | own | the layered provider, its `Exposure`, and `Options.Values` (chart values merged over its own; an owned virtual cluster is applied again when they change) |
+| `vcluster/` | own | the layered provider, its `Exposure`, and `Options.Values` (chart values merged over its own; an owned virtual cluster is applied again when they change); `Driver()`, a `cluster.LayeredDriver` whose `DriverOptions` choose the exposure as data (port-forward, load-balancer, or a slot of a pool with per-slot address and node port), so a backend's `vcluster:` configures it |
 | `k3s/` | own | provider for k3s clusters, one server in one docker container, through the docker Engine API |
 | `eks/` | own | provider for EKS clusters, through the AWS SDK: attaches by default; `Options.Create` creates a missing cluster, its managed node groups and the Pod Identity agent, all tagged with the owner, and `Delete` removes only a cluster with that tag; `Planner` reports what `Ensure` would create; grants are Pod Identity associations |
 | `addons/chaosmesh/` | own | the Chaos Mesh add-on, from its vendored chart |
