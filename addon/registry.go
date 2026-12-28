@@ -5,11 +5,14 @@ package addon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/blairham/stack-spec/backends"
 
 	"github.com/blairham/cluster-providers/cluster"
 )
@@ -134,6 +137,29 @@ func (r *Registry) Open(ctx context.Context, name string, options any, s cluster
 		return nil, fmt.Errorf("add-on %q: driver returned an add-on named %q", name, got)
 	}
 	return a, nil
+}
+
+// AddTo registers every driver with a stack-spec backends registry as an
+// add-on, so a backend's addons: list, --addon and the addons.<name>.<key>
+// overrides are checked against the same names and options schemas. It
+// adds every driver it can and reports every one it could not.
+func (r *Registry) AddTo(b *backends.Registry) error {
+	var errs []error
+	for _, name := range r.Names() {
+		d, err := r.Driver(name)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		e := backends.Entry{Name: name}
+		if d.Options() != nil {
+			e.Options = d.Options
+		}
+		if err := b.AddAddon(e); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // Names returns the registered names, sorted.

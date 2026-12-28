@@ -3,7 +3,7 @@ module github.com/blairham/cluster-providers
 go 1.27.5
 
 require (
-	github.com/blairham/stack-spec v0.2.0
+	github.com/blairham/stack-spec v0.4.0
 	k8s.io/api v0.38.0
 	k8s.io/apimachinery v0.38.0
 	k8s.io/client-go v0.38.0

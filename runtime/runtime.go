@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"sync"
 
 	"github.com/blairham/plugin-registry/launch"
@@ -183,20 +184,48 @@ func (rt *Runtime) Addon(ctx context.Context, name string) (addon.Driver, error)
 	return d, nil
 }
 
-// AddTo registers the runtime's providers with a stack-spec backends
-// registry, so backends.yaml and flags are checked against them: the
-// compiled-in ones, and the plugins named in plugins, launched to learn
-// their options. Name "vcluster" among them to allow a backend's vcluster
-// layer. Call it before backends.Resolve.
+// AddTo registers the runtime's providers and add-ons with a stack-spec
+// backends registry, so backends.yaml, flags and overrides are checked
+// against them: the compiled-in ones, and the plugins named in plugins,
+// launched to learn their options. Call it before backends.Resolve.
+//
+// A plugin is named by its provider name ("vcluster", which allows a
+// backend's vcluster layer) or by its address: one whose type is
+// cluster/addon ("cluster/addon/faults", optionally after a registry and
+// namespace) is an add-on, and one whose type is cluster/provider a
+// provider. The addresses of a backends file's plugins: can be passed as
+// they are.
 func (rt *Runtime) AddTo(ctx context.Context, b *backends.Registry, plugins ...string) error {
 	var errs []error
-	for _, name := range plugins {
-		if _, err := rt.Provider(ctx, name); err != nil {
+	for _, p := range plugins {
+		var err error
+		if name, ok := addressName(p, AddonType); ok {
+			_, err = rt.Addon(ctx, name)
+		} else if name, ok := addressName(p, ProviderType); ok {
+			_, err = rt.Provider(ctx, name)
+		} else {
+			_, err = rt.Provider(ctx, p)
+		}
+		if err != nil {
 			errs = append(errs, err)
 		}
 	}
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
-	errs = append(errs, rt.providers.AddTo(b))
+	errs = append(errs, rt.providers.AddTo(b), rt.addons.AddTo(b))
 	return errors.Join(errs...)
+}
+
+// addressName returns the plugin name of an address whose type is typ:
+// "<typ>/<name>", or the same after a registry and namespace.
+func addressName(address, typ string) (string, bool) {
+	i := strings.LastIndex(address, typ+"/")
+	if i < 0 || (i > 0 && address[i-1] != '/') {
+		return "", false
+	}
+	name := address[i+len(typ)+1:]
+	if name == "" || strings.Contains(name, "/") {
+		return "", false
+	}
+	return name, true
 }

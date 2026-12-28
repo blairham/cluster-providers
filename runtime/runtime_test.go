@@ -472,3 +472,53 @@ func TestALayeredVClusterOnAnExecCredentialHost(t *testing.T) {
 		t.Errorf("the credential's token never reached the server: %q", host.tokens)
 	}
 }
+
+func TestUpInstallsTheBackendsAddons(t *testing.T) {
+	f := newFixture(t, "probe")
+	src := `defaults:
+  engine: web
+  cluster: { provider: mem }
+  addons:
+    - { name: note, options: { text: from-file } }
+    - { name: probe, options: { prefix: file. } }
+`
+	// An add-on plugin is named by its address, as a plugins: map has it.
+	r := f.resolve(t, src, []string{"addons.note.text=from-env"}, []string{"addons.probe.prefix=p."},
+		"ghcr.io/example/cluster/addon/probe")
+	env, err := f.rt.Up(t.Context(), runtime.Backend{Resolved: r, Name: "dev"})
+	if err != nil {
+		t.Fatalf("Up: %v", err)
+	}
+	if out := env.Outputs["probe"]; out == nil || out.Values["p.url"] != "http://probe" {
+		t.Errorf("probe outputs %+v", env.Outputs)
+	}
+	if err = env.Down(t.Context(), runtime.Down{Uninstall: true, Delete: true}); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"install from-env on dev", "uninstall from-env on dev"}; !slices.Equal(*f.notes, want) {
+		t.Errorf("add-on calls %q, want %q", *f.notes, want)
+	}
+
+	// A caller's own list replaces the backend's; an empty one installs none.
+	*f.notes = nil
+	env, err = f.rt.Up(t.Context(), runtime.Backend{Resolved: r, Name: "dev", Addons: []runtime.AddonChoice{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = env.Close() //nolint:errcheck // nothing to check
+	if len(*f.notes) != 0 || len(env.Outputs) != 0 {
+		t.Errorf("an empty list installed %q %v", *f.notes, env.Outputs)
+	}
+}
+
+func TestAddToRefusesAnUnknownAddonPlugin(t *testing.T) {
+	f := newFixture(t)
+	reg := backends.NewRegistry()
+	err := f.rt.AddTo(t.Context(), reg, "cluster/addon/absent")
+	if err == nil || !strings.Contains(err.Error(), `add-on "absent"`) {
+		t.Errorf("AddTo with a missing add-on plugin: %v", err)
+	}
+	if got := reg.Names(backends.KindAddon); !slices.Equal(got, []string{"note"}) {
+		t.Errorf("compiled-in add-ons registered %v", got)
+	}
+}
