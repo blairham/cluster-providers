@@ -23,7 +23,7 @@ provider contract.
 | `plugins/<name>/` | own, one each | the plugin binaries `k3s`, `vcluster`, `eks` and `chaosmesh`, each a `main` that serves the driver with `plugin/serve` |
 | `plugin/` | own | the plugin protocol: the `cluster/provider` and `cluster/addon` families (protocol 1), `RawOptions` checked against the `Schema` a plugin reports, the gRPC definition, `serve` and `dial` |
 | `kube/` | own | standalone helpers on client-go alone: `kubeconfig` (a per-environment file store, and explicit export into a named kubeconfig file), `client` (a REST config from kubeconfig bytes), `apply` (server-side apply and label-scoped removal), `wait` (rollouts, namespaces, conditions) and `lock` (a cross-process file lock) |
-| `runtime/` | own | brings a resolved stack-spec backend up and down: the provider (compiled in, or a plugin a `Source` finds), a vcluster layered on a named or shared host, and add-ons with their outputs; `AddTo` registers them with a backends registry before `Resolve` |
+| `runtime/` | own | brings a resolved stack-spec backend up and down: the provider (compiled in, or a plugin a `Source` finds), a vcluster layered on a named or shared host, and add-ons with their outputs; stack engines (`Options.Engines`, or the plugin `stack/engine/<name>` through stack-spec's `plugin/dial`); `AddTo` registers them all with a backends registry before `Resolve`, engines with the session kinds they run on |
 
 ## kube
 

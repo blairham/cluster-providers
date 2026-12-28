@@ -22,6 +22,8 @@ import (
 
 	"github.com/blairham/plugin-registry/launch"
 	"github.com/blairham/stack-spec/backends"
+	"github.com/blairham/stack-spec/engine"
+	enginedial "github.com/blairham/stack-spec/plugin/dial"
 
 	"github.com/blairham/cluster-providers/addon"
 	"github.com/blairham/cluster-providers/addons/prometheus"
@@ -45,6 +47,7 @@ type Source interface {
 const (
 	ProviderType = "cluster/provider"
 	AddonType    = "cluster/addon"
+	EngineType   = "stack/engine"
 )
 
 // Options configure a [Runtime]. Nothing in them is read from the process:
@@ -74,6 +77,9 @@ type Options struct {
 	// Env is the whole environment of every child process: the plugins and
 	// what providers start. The process's own is never inherited.
 	Env []string
+	// Engines are the compiled-in stack engines. Nil means none. Plugins
+	// the runtime launches (stack/engine/<name>) are registered in it.
+	Engines *engine.Registry
 }
 
 // Runtime brings backends up. It is safe for concurrent use; Close stops
@@ -81,6 +87,7 @@ type Options struct {
 type Runtime struct {
 	providers *cluster.Registry
 	addons    *addon.Registry
+	engines   *engine.Registry
 	mgr       *launch.Manager
 	o         Options
 	mu        sync.Mutex
@@ -91,7 +98,10 @@ func New(o Options) (*Runtime, error) {
 	if o.Owner == "" {
 		return nil, cluster.ErrNoOwner
 	}
-	rt := &Runtime{o: o, providers: o.Providers, addons: o.Addons}
+	rt := &Runtime{o: o, providers: o.Providers, addons: o.Addons, engines: o.Engines}
+	if rt.engines == nil {
+		rt.engines = engine.NewRegistry()
+	}
 	if rt.providers == nil {
 		rt.providers = cluster.NewRegistry()
 		for _, d := range []cluster.Driver{kind.Driver(), existing.Driver(), docker.Driver()} {
@@ -185,23 +195,58 @@ func (rt *Runtime) Addon(ctx context.Context, name string) (addon.Driver, error)
 	return d, nil
 }
 
-// AddTo registers the runtime's providers and add-ons with a stack-spec
-// backends registry, so backends.yaml, flags and overrides are checked
-// against them: the compiled-in ones, and the plugins named in plugins,
-// launched to learn their options. Call it before backends.Resolve.
+// Engine returns the named stack engine's driver, as [Runtime.Provider]
+// does, from stack/engine/<name>. A plugin's driver reports the session
+// kinds its engines run on (stack-spec's engine.SessionsOf) before one is
+// opened.
+func (rt *Runtime) Engine(ctx context.Context, name string) (engine.Driver, error) {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	if d, err := rt.engines.Driver(name); err == nil {
+		return d, nil
+	} else if rt.o.Plugins == nil {
+		return nil, err
+	}
+	addr := EngineType + "/" + name
+	path, err := rt.o.Plugins.Plugin(ctx, addr)
+	if err != nil {
+		return nil, fmt.Errorf("engine %q: %w", name, err)
+	}
+	d, err := enginedial.Engine(ctx, rt.mgr, launch.Spec{Path: path, Name: addr})
+	if err != nil {
+		return nil, fmt.Errorf("engine %q: %w", name, err)
+	}
+	if d.Name() != name {
+		return nil, fmt.Errorf("engine %q: the plugin at %s is %q", name, addr, d.Name())
+	}
+	if err := rt.engines.Register(d); err != nil {
+		return nil, err
+	}
+	return d, nil
+}
+
+// AddTo registers the runtime's providers, add-ons and engines with a
+// stack-spec backends registry, so backends.yaml, flags and overrides are
+// checked against them: the compiled-in ones, and the plugins named in
+// plugins, launched to learn their options. Call it before
+// backends.Resolve.
 //
 // A plugin is named by its provider name ("vcluster", which allows a
 // backend's vcluster layer) or by its address: one whose type is
 // cluster/addon ("cluster/addon/faults", optionally after a registry and
-// namespace) is an add-on, and one whose type is cluster/provider a
-// provider. The addresses of a backends file's plugins: can be passed as
-// they are.
+// namespace) is an add-on, one whose type is stack/engine an engine, and
+// one whose type is cluster/provider a provider. The addresses of a
+// backends file's plugins: can be passed as they are. An engine is
+// registered with the session kinds it runs on, so a backend whose engine
+// needs no Kubernetes cluster resolves without one.
 func (rt *Runtime) AddTo(ctx context.Context, b *backends.Registry, plugins ...string) error {
 	var errs []error
 	for _, p := range plugins {
 		var err error
 		if name, ok := addressName(p, AddonType); ok {
 			_, err = rt.Addon(ctx, name)
+		} else if name, ok := addressName(p, EngineType); ok {
+			_, err = rt.Engine(ctx, name)
 		} else if name, ok := addressName(p, ProviderType); ok {
 			_, err = rt.Provider(ctx, name)
 		} else {
@@ -214,6 +259,22 @@ func (rt *Runtime) AddTo(ctx context.Context, b *backends.Registry, plugins ...s
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
 	errs = append(errs, rt.providers.AddTo(b), rt.addons.AddTo(b))
+	for _, name := range rt.engines.Names() {
+		d, err := rt.engines.Driver(name)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		var sessions []backends.SessionKind
+		for _, k := range engine.SessionsOf(d) {
+			sessions = append(sessions, backends.SessionKind(k))
+		}
+		e := backends.Entry{Name: name, Sessions: sessions}
+		if d.Options() != nil { // an engine that takes no options has none in its entry
+			e.Options = d.Options
+		}
+		errs = append(errs, b.AddEngine(e))
+	}
 	return errors.Join(errs...)
 }
 
