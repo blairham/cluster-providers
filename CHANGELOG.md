@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/blairham/cluster-providers/compare/v0.6.0...v0.7.0) (2026-12-28)
+
+
+### Added
+
+* **vcluster:** node-port exposure and an exact host namespace as driver options ([#73](https://github.com/blairham/cluster-providers/issues/73)) ([fb61b4d](https://github.com/blairham/cluster-providers/commit/fb61b4dda5f3e27e236bfe227ae3c451f5b6f58c)), closes [#72](https://github.com/blairham/cluster-providers/issues/72)
+
 ## [0.6.0](https://github.com/blairham/cluster-providers/compare/v0.5.0...v0.6.0) (2026-12-28)
 
 
