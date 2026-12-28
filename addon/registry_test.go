@@ -6,7 +6,10 @@ package addon_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
+
+	"github.com/blairham/stack-spec/backends"
 
 	"github.com/blairham/cluster-providers/addon"
 	"github.com/blairham/cluster-providers/addons/prometheus"
@@ -141,5 +144,53 @@ func TestBuiltInAddOnsHaveDrivers(t *testing.T) {
 	}
 	if prometheus.Name() != "prometheus" || standins.Name() != "standins" {
 		t.Errorf("names %q %q", prometheus.Name(), standins.Name())
+	}
+}
+
+func TestAddToRegistersAddonsWithBackends(t *testing.T) {
+	reg := addon.NewRegistry()
+	for _, d := range []*fakeDriver{{name: "sized"}, {name: "plain", noOptions: true}} {
+		if err := reg.Register(d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	br := backends.NewRegistry()
+	if err := errors.Join(
+		br.AddEngine(backends.Entry{Name: "e"}),
+		br.AddProvider(backends.Entry{Name: "p"}),
+		reg.AddTo(br),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(br.Names(backends.KindAddon), ","); got != "plain,sized" {
+		t.Fatalf("backends add-ons = %q", got)
+	}
+	resolve := func(addons string) (*backends.Resolved, error) {
+		f, err := backends.Decode("backends.yaml", []byte(
+			"defaults: { engine: e, cluster: { provider: p }, addons: "+addons+" }\n",
+		))
+		if err != nil {
+			return nil, err
+		}
+		return backends.Resolve(backends.Input{Project: f}, br)
+	}
+	r, err := resolve("[{ name: sized, options: { size: big } }, { name: plain }]")
+	if err != nil {
+		t.Fatalf("known add-ons were refused: %v", err)
+	}
+	if o, ok := r.Addons[0].Options.(*fakeOptions); !ok || o.Size != "big" || r.Addons[1].Options != nil {
+		t.Errorf("resolved add-ons = %+v", r.Addons)
+	}
+	for _, bad := range []string{
+		"[{ name: sized, options: { flavor: big } }]",
+		"[{ name: plain, options: { size: big } }]",
+		"[{ name: nope }]",
+	} {
+		if _, err := resolve(bad); err == nil {
+			t.Errorf("%s was accepted", bad)
+		}
+	}
+	if err := reg.AddTo(br); err == nil {
+		t.Error("adding the same drivers twice reported nothing")
 	}
 }

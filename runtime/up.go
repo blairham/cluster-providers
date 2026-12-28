@@ -30,7 +30,10 @@ type Backend struct {
 	// Empty means Name: one host per environment. Name a shared host to
 	// layer many environments' vclusters on one cluster.
 	Host string
-	// Addons are installed on the environment's cluster, in order.
+	// Addons are installed on the environment's cluster, in order. Nil
+	// means the resolved backend's add-ons (Resolved.Addons, from its
+	// addons: lists, --addon and overrides); a caller that does not use
+	// backends files gives its own here.
 	Addons []AddonChoice
 	// Adopt lets Ensure take a cluster that exists without the owner mark,
 	// and mark it.
@@ -42,8 +45,25 @@ type AddonChoice struct {
 	// Name is the add-on's name: compiled in, or cluster/addon/<name>.
 	Name string
 	// Options are the add-on's options as YAML, decoded strictly against
-	// the add-on's options type. Empty means its defaults.
+	// the add-on's options type. Empty means its defaults. Ignored when
+	// Value is set.
 	Options []byte
+	// Value is the add-on's options already decoded: a value of its
+	// driver's options type, as stack-spec's Resolved.Addons carries.
+	Value any
+}
+
+// AddonChoices returns the add-ons of a resolved backend, in order, with
+// their decoded options.
+func AddonChoices(r *backends.Resolved) []AddonChoice {
+	if r == nil || len(r.Addons) == 0 {
+		return nil
+	}
+	out := make([]AddonChoice, len(r.Addons))
+	for i, a := range r.Addons {
+		out[i] = AddonChoice{Name: a.Name, Value: a.Options}
+	}
+	return out
 }
 
 // Env is a backend brought up: the session to its cluster and what its
@@ -142,7 +162,11 @@ func (rt *Runtime) cluster(ctx context.Context, b Backend, e *Env) error {
 
 // install opens and installs every add-on, then collects their outputs.
 func (rt *Runtime) install(ctx context.Context, b Backend, e *Env) error {
-	for _, c := range b.Addons {
+	choices := b.Addons
+	if choices == nil {
+		choices = AddonChoices(b.Resolved)
+	}
+	for _, c := range choices {
 		a, err := rt.openAddon(ctx, c)
 		if err != nil {
 			return err
@@ -184,6 +208,10 @@ func (rt *Runtime) openAddon(ctx context.Context, c AddonChoice) (addon.Addon, e
 
 // addonOptions decodes c's options into a new value of d's options type.
 func addonOptions(d addon.Driver, c AddonChoice) (any, error) {
+	if c.Value != nil {
+		// Already decoded by stack-spec; the registry checks its type.
+		return c.Value, nil
+	}
 	v := d.Options()
 	empty := len(bytes.TrimSpace(c.Options)) == 0
 	switch {

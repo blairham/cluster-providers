@@ -30,7 +30,7 @@ decisions).
 | `existing/` | main | provider for a kubeconfig context the caller names |
 | `kind/` | main | provider for kind clusters, through the kind Go library; `Options.Mounts` are host directories every node mounts, and its sessions offer `NodeAccess` |
 | `slot/` | main | the Lease-per-slot claim primitive |
-| `addon/` | main | the add-on interface; `Driver` and `Registry`, opening add-ons by name from options like providers; `Outputter`, the optional interface for the values and stand-in services an add-on offers |
+| `addon/` | main | the add-on interface; `Driver` and `Registry`, opening add-ons by name from options like providers, and `Registry.AddTo`, which registers them with a backends registry; `Outputter`, the optional interface for the values and stand-in services an add-on offers |
 | `addons/prometheus/`, `addons/standins/` | main | add-ons with plain manifests, each with a `Driver` |
 | `conformance/` | main | the suite every provider runs against itself; `Addon`, the suite every add-on runs |
 | `chart/` | own | renders a vendored Helm chart to objects; no releases, no fetching |
@@ -40,7 +40,7 @@ decisions).
 | `addons/chaosmesh/` | own | the Chaos Mesh add-on, from its vendored chart |
 | `plugin/` | own | the plugin protocol: the `cluster/provider` and `cluster/addon` families (protocol 1), `RawOptions` checked against the `Schema` a plugin reports, the gRPC definition (`proto/`, generated into `pluginv1/`), `serve` (a driver as a plugin binary) and `dial` (a launched plugin as a driver) |
 | `kube/` | own | standalone helpers on client-go alone: `kubeconfig` (a per-environment file store, and explicit export into a named kubeconfig file), `client` (a REST config from kubeconfig bytes), `apply` (server-side apply and label-scoped removal), `wait` (rollouts, namespaces, conditions) and `lock` (a cross-process file lock) |
-| `runtime/` | own | brings a resolved stack-spec backend up and down: the provider (compiled in, or the plugin `cluster/provider/<name>` a `Source` such as plugin-registry's host finds), a vcluster layered on a named or shared host, and add-ons (`cluster/addon/<name>`) with their outputs; `AddTo` registers the providers and named plugins with a backends registry before `Resolve`. Overrides are stack-spec's `backends.Override`, applied before `Up` |
+| `runtime/` | own | brings a resolved stack-spec backend up and down: the provider (compiled in, or the plugin `cluster/provider/<name>` a `Source` such as plugin-registry's host finds), a vcluster layered on a named or shared host, and add-ons (`cluster/addon/<name>`) with their outputs; `AddTo` registers the providers, the add-ons and the named plugins (by provider name, or by `cluster/provider/...` or `cluster/addon/...` address) with a backends registry before `Resolve`; `Up` installs the resolved backend's `addons:` (`AddonChoices`) unless the caller passes its own list. Overrides are stack-spec's `backends.Override`, applied before `Up` |
 
 The modules other than the main one carry what the main one must not: the Helm SDK, (`k3s`) the
 docker Engine API client, or (`eks`) the AWS SDK. `kube` is the exception: it does not require the
