@@ -42,7 +42,7 @@ jobs:
     name: Real kind cluster
     needs: changes
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: needs.changes.outputs.code == 'true'
@@ -97,6 +97,21 @@ jobs:
           set -euo pipefail
           go test -race -count=1 -run '^TestReal' -v ./... 2>&1 | tee "$RUNNER_TEMP/runtime.log"
           grep -q '^--- PASS: TestRealKindUpAndDown ' "$RUNNER_TEMP/runtime.log"
+      # The vcluster plugin, built from plugins/vcluster, layered through the
+      # runtime on a real kind host and on a real k3s host (the k3s provider
+      # itself the plugin built from plugins/k3s). Both must pass, not skip.
+      - name: Layer the vcluster plugin on kind and k3s through the runtime
+        if: needs.changes.outputs.code == 'true'
+        working-directory: runtime
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/plugins"
+          mkdir -p "$dir"
+          for p in vcluster k3s; do (cd "../plugins/$p" && go build -o "$dir/$p" .); done
+          CLUSTER_PROVIDERS_REAL_PLUGINS="$dir" go test -race -count=1 -timeout 30m \
+            -run '^TestRealVClusterPluginOnRealHosts$' -v . 2>&1 | tee "$RUNNER_TEMP/plugins.log"
+          grep -q '^    --- PASS: TestRealVClusterPluginOnRealHosts/kind ' "$RUNNER_TEMP/plugins.log"
+          grep -q '^    --- PASS: TestRealVClusterPluginOnRealHosts/k3s ' "$RUNNER_TEMP/plugins.log"
       - name: Install the add-ons on kind
         if: needs.changes.outputs.code == 'true'
         env:
