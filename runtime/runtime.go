@@ -27,6 +27,7 @@ import (
 	"github.com/blairham/cluster-providers/addons/prometheus"
 	"github.com/blairham/cluster-providers/addons/standins"
 	"github.com/blairham/cluster-providers/cluster"
+	"github.com/blairham/cluster-providers/docker"
 	"github.com/blairham/cluster-providers/existing"
 	"github.com/blairham/cluster-providers/kind"
 	"github.com/blairham/cluster-providers/plugin/dial"
@@ -49,8 +50,8 @@ const (
 // Options configure a [Runtime]. Nothing in them is read from the process:
 // the caller passes its environment and directories in.
 type Options struct {
-	// Providers are the compiled-in cluster providers. Nil means kind and
-	// existing. Plugins the runtime launches are registered in it.
+	// Providers are the compiled-in cluster providers. Nil means kind,
+	// existing and docker. Plugins the runtime launches are registered in it.
 	Providers *cluster.Registry
 	// Addons are the compiled-in add-ons. Nil means prometheus and
 	// standins. Plugins the runtime launches are registered in it.
@@ -93,7 +94,7 @@ func New(o Options) (*Runtime, error) {
 	rt := &Runtime{o: o, providers: o.Providers, addons: o.Addons}
 	if rt.providers == nil {
 		rt.providers = cluster.NewRegistry()
-		for _, d := range []cluster.Driver{kind.Driver(), existing.Driver()} {
+		for _, d := range []cluster.Driver{kind.Driver(), existing.Driver(), docker.Driver()} {
 			if err := rt.providers.Register(d); err != nil {
 				return nil, err
 			}

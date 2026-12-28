@@ -108,6 +108,17 @@ jobs:
         env:
           CLUSTER_PROVIDERS_REAL_VCLUSTER: "1"
         run: go test -race -count=1 -run '^TestReal' -v ./...
+      # The runner's own daemon, at the default socket with nothing naming
+      # it: the conformance suite on a docker session. It must pass, not
+      # skip.
+      - name: Run the conformance suite on the runner's docker daemon
+        if: needs.changes.outputs.code == 'true'
+        env:
+          CLUSTER_PROVIDERS_REAL_DOCKER: "1"
+        run: |
+          set -euo pipefail
+          go test -race -count=1 -run '^TestRealDockerConforms$' -v ./docker 2>&1 | tee "$RUNNER_TEMP/docker.log"
+          grep -q '^--- PASS: TestRealDockerConforms ' "$RUNNER_TEMP/docker.log"
       # k3s in docker, as the k3s provider makes it: the conformance suite
       # with another owner's cluster as the unowned one. It must pass, not
       # skip.
