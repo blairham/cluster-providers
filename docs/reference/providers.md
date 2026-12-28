@@ -70,12 +70,28 @@ the daemon, `Ensure` never creates one, and `Delete` refuses it. Every read ping
 
 | Option | |
 |---|---|
-| `host` | The Docker API endpoint, `unix:///path` or `tcp://host:port`. Empty means `DOCKER_HOST` from `Settings.Env`, then `unix:///var/run/docker.sock`. |
+| `host` | The Docker API endpoint, `unix:///path` or `tcp://host:port`. Empty means the first of the endpoint sources below. |
 | `name` | The daemon's cluster name. Empty means `default`. |
-| `tls` | `ca`, `cert` and `key`, absolute paths to PEM files. Empty means `ca.pem`, `cert.pem` and `key.pem` in `DOCKER_CERT_PATH` when `Settings.Env` sets `DOCKER_TLS_VERIFY`. |
+| `tls` | `ca`, `cert` and `key`, absolute paths to PEM files. Empty means the context's TLS material, or `ca.pem`, `cert.pem` and `key.pem` in `DOCKER_CERT_PATH` when `Settings.Env` sets `DOCKER_TLS_VERIFY`. |
+
+With no `host`, the endpoint is the first of these, every variable read from `Settings.Env`, never
+the process's own environment:
+
+1. `DOCKER_HOST`, with TLS from `DOCKER_TLS_VERIFY` and `DOCKER_CERT_PATH`;
+2. the Docker context `DOCKER_CONTEXT` names;
+3. the Docker context `currentContext` names in `$DOCKER_CONFIG/config.json`
+   (`$HOME/.docker/config.json` when `DOCKER_CONFIG` is unset);
+4. `unix:///var/run/docker.sock`.
+
+A context resolves through Docker's context store: the `docker` endpoint's `Host` in
+`contexts/meta/<sha256 of the name>/meta.json`, with `ca.pem`, `cert.pem` and `key.pem` from
+`contexts/tls/<sha256 of the name>/docker/` when they are there. So a machine whose daemon runs
+behind a context (a desktop VM, for one) needs no `DOCKER_HOST`. The context `default` means the
+local socket. A named context that does not exist is an error naming it, never a fallback, and so is
+a context that skips TLS verification. Docker's config and context store are only read, never
+written.
 
 ssh and npipe endpoints are refused, and so is an endpoint on another machine without TLS.
-`DOCKER_CONTEXT` and Docker's config files are not read.
 
 ### `k3s` (module `k3s`)
 
