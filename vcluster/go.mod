@@ -5,7 +5,7 @@ go 1.27.5
 require (
 	github.com/blairham/cluster-providers v0.4.0
 	github.com/blairham/cluster-providers/chart v0.0.0
-	github.com/blairham/stack-spec v0.3.1-0.20261228012614-2ab32a4f070b
+	github.com/blairham/stack-spec v0.4.0
 	k8s.io/api v0.38.0
 	k8s.io/apimachinery v0.38.0
 	k8s.io/client-go v0.38.0

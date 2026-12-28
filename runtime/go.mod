@@ -6,7 +6,7 @@ require (
 	github.com/blairham/cluster-providers v0.5.0
 	github.com/blairham/cluster-providers/plugin v0.0.0
 	github.com/blairham/plugin-registry v0.5.0
-	github.com/blairham/stack-spec v0.3.1-0.20261228012614-2ab32a4f070b
+	github.com/blairham/stack-spec v0.4.0
 	go.yaml.in/yaml/v3 v3.0.6
 	k8s.io/client-go v0.38.0
 )

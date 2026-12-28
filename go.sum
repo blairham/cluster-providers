@@ -2,8 +2,8 @@ al.essio.dev/pkg/shellescape v1.5.1 h1:86HrALUujYS/h+GtqoB26SBEdkWfmMI6FubjXlsXy
 al.essio.dev/pkg/shellescape v1.5.1/go.mod h1:6sIqp7X2P6mThCQ7twERpZTuigpr6KbZWtls1U8I890=
 github.com/BurntSushi/toml v1.4.0 h1:kuoIxZQy2WRRk1pttg9asf+WVv6tWQuBNVmK8+nqPr0=
 github.com/BurntSushi/toml v1.4.0/go.mod h1:ukJfTF/6rtPPRCnwkur4qwRxa8vTRFBF0uk2lLoLwho=
-github.com/blairham/stack-spec v0.3.1-0.20261228012614-2ab32a4f070b h1:lzlkREDwFJsFtIJP4DmgwgzSVP1ludXHBYUp4PMQvnI=
-github.com/blairham/stack-spec v0.3.1-0.20261228012614-2ab32a4f070b/go.mod h1:eU7BOWUszGbzXsbZhN/t8PQCkfqdFJ5q1ybkuUAf8Is=
+github.com/blairham/stack-spec v0.4.0 h1:Gk6jxGRwbykbnC8hVb30IyNaNWqXTP/VysFQTQsKAuk=
+github.com/blairham/stack-spec v0.4.0/go.mod h1:eU7BOWUszGbzXsbZhN/t8PQCkfqdFJ5q1ybkuUAf8Is=
 github.com/cpuguy83/go-md2man/v2 v2.0.3/go.mod h1:tgQtvFlXSQOSOSIRvRPT7W67SCa46tRHOmNcaadrF8o=
 github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc h1:U9qPSI2PIWSS1VwoXQT9A3Wy9MM3WgvqSxFWenqJduM=
 github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=

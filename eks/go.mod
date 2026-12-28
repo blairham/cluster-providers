@@ -9,7 +9,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/sts v1.57.3
 	github.com/aws/smithy-go v1.32.1
 	github.com/blairham/cluster-providers v0.1.0
-	github.com/blairham/stack-spec v0.3.1-0.20261228012614-2ab32a4f070b
+	github.com/blairham/stack-spec v0.4.0
 	k8s.io/api v0.38.0
 	k8s.io/apimachinery v0.38.0
 	k8s.io/client-go v0.38.0
