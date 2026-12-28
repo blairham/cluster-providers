@@ -69,7 +69,7 @@ func realVClusterOn(t *testing.T, dir, host string) {
 	if err = rt.AddTo(t.Context(), reg, plugins...); err != nil {
 		t.Fatalf("AddTo: %v", err)
 	}
-	src := "defaults:\n  engine: web\n  cluster: { provider: " + host + " }\n  vcluster: { exposure: port-forward }\n"
+	src := "defaults:\n  engine: web\n  cluster: { provider: " + host + " }\n  vcluster: { exposure: { type: port-forward } }\n"
 	file, err := backends.Decode("backends.yaml", []byte(src))
 	if err != nil {
 		t.Fatal(err)
