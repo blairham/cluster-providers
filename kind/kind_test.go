@@ -74,7 +74,7 @@ func setup(t *testing.T, existing ...string) (*provider, *fakeBackend) {
 	t.Setenv("HOME", stray)
 	t.Setenv("KUBECONFIG", filepath.Join(stray, "config"))
 	b := &fakeBackend{t: t, srv: kubetest.Start(t, kubetest.DefaultRoutes("uid-kind")), clusters: existing}
-	p := newProvider(Options{}, cluster.Settings{Owner: "me", StateDir: t.TempDir()}, b)
+	p := newProvider(Options{}, cluster.Settings{Owner: "me", StateDir: t.TempDir()}, b, newFakeContainers())
 	return p, b
 }
 

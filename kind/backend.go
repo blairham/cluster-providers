@@ -16,6 +16,9 @@ type createConfig struct {
 	NodeImage string
 	Workers   int
 	Mounts    []Mount
+	// Registry points the nodes' containerd at per-registry hosts files,
+	// where the provider then names the local registry.
+	Registry bool
 }
 
 // backend is the part of the kind library the provider uses, so tests can
@@ -66,6 +69,9 @@ func (l library) Create(name string, c createConfig, kubeconfigPath string) erro
 	}
 	for i := range cfg.Nodes {
 		cfg.Nodes[i].ExtraMounts = extraMounts(c.Mounts)
+	}
+	if c.Registry {
+		cfg.ContainerdConfigPatches = []string{containerdRegistryPatch()}
 	}
 	opts := []kindcluster.CreateOption{
 		kindcluster.CreateWithV1Alpha4Config(cfg),

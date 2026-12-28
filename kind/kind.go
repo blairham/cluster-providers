@@ -14,6 +14,18 @@
 // cluster with no record from this caller is never deleted, and is adopted
 // only when asked.
 //
+// With [Options.Registry], a cluster the provider creates gets a local image
+// registry: a container of its own beside the nodes, labeled with the
+// cluster and the owner ([LabelCluster], [LabelOwner]), which is its
+// ownership, since kind does not know it. Delete removes it only when both
+// labels match; a container it did not make is never touched. Every node's
+// containerd resolves localhost:<port> to it, and the KEP-1755 ConfigMap
+// kube-public/local-registry-hosting names it, which is also where
+// [cluster.Capabilities.Registry] is read from. Ensure on a cluster that
+// exists reuses the registry this caller made for it, and refuses one
+// without it with a [*RegistryError] rather than retrofit a cluster whose
+// nodes were not made for it.
+//
 // Two departures from this module's rules, both forced by the kind library
 // and confined to this package:
 //
@@ -73,6 +85,15 @@ type Options struct {
 	// mount a host path. They are fixed when the cluster is made: an
 	// existing cluster keeps the mounts it was made with.
 	Mounts []Mount `yaml:"mounts"`
+	// Registry runs a local image registry beside a cluster this provider
+	// creates: a registry:2 container named <cluster>-registry, published
+	// on a free port of 127.0.0.1 and on the kind network, with every
+	// node's containerd resolving localhost:<port> to it and the KEP-1755
+	// ConfigMap kube-public/local-registry-hosting naming it. The cluster's
+	// Capabilities report it as its Registry, and Delete removes it with
+	// the cluster. A cluster that exists without one is refused rather than
+	// changed (see [RegistryError]).
+	Registry bool `yaml:"registry" long:"registry" description:"run a local image registry beside a created cluster"`
 }
 
 // Mount is a host directory a node mounts.
@@ -139,15 +160,16 @@ func New(o Options, s cluster.Settings) (cluster.Provider, error) {
 	if problems != nil {
 		return nil, &cluster.OptionsError{Provider: Name(), Problems: problems}
 	}
-	return newProvider(o, s, libraryBackend(o.Runtime)), nil
+	return newProvider(o, s, libraryBackend(o.Runtime), cliContainers(o.Runtime)), nil
 }
 
-func newProvider(o Options, s cluster.Settings, b backend) *provider {
-	return &provider{NoGrants: cluster.NoGrants{Provider: Name()}, opts: o, settings: s, b: b}
+func newProvider(o Options, s cluster.Settings, b backend, rt containers) *provider {
+	return &provider{NoGrants: cluster.NoGrants{Provider: Name()}, opts: o, settings: s, b: b, rt: rt}
 }
 
 type provider struct {
-	b backend
+	b  backend
+	rt containers
 	cluster.NoGrants
 	settings cluster.Settings
 	opts     Options
@@ -237,6 +259,9 @@ func (p *provider) connect(ctx context.Context, ref cluster.Ref) (*cluster.Info,
 	if err != nil {
 		return nil, nil, fmt.Errorf("kind: cluster %q: %w", ref.Name, err)
 	}
+	if derr := discoverRegistry(ctx, c, &caps); derr != nil {
+		return nil, nil, fmt.Errorf("kind: cluster %q: %w", ref.Name, derr)
+	}
 	return &cluster.Info{Ref: ref, Provider: Name(), ID: id, Owner: owner, Capabilities: caps}, kc, nil
 }
 
@@ -275,6 +300,13 @@ func (p *provider) Ensure(ctx context.Context, req cluster.Request) (*cluster.In
 	if err != nil {
 		return nil, fmt.Errorf("kind: creating %q: %w", name, err)
 	}
+	// A registry that fails halfway is labeled as ours, so Delete removes
+	// it with the cluster.
+	if p.opts.Registry {
+		if rerr := p.ensureRegistry(ctx, name); rerr != nil {
+			return nil, rerr
+		}
+	}
 	info, err := p.Lookup(ctx, req.Ref)
 	if err != nil {
 		return nil, err
@@ -284,17 +316,29 @@ func (p *provider) Ensure(ctx context.Context, req cluster.Request) (*cluster.In
 }
 
 // claim returns a running cluster this caller owns, or adopts one it does
-// not when req.Adopt.
+// not when req.Adopt. With Options.Registry, the cluster must already have
+// the registry this caller made for it, which is reused; otherwise it is
+// refused before anything changes, adoption included.
 func (p *provider) claim(ctx context.Context, req cluster.Request) (*cluster.Info, error) {
 	owner, err := p.owner(req.Ref.Name)
 	if err != nil {
 		return nil, err
 	}
-	if owner != p.settings.Owner {
-		if !req.Adopt {
-			return nil, &cluster.NotOwnedError{Provider: Name(), Ref: req.Ref, Owner: owner}
+	if owner != p.settings.Owner && !req.Adopt {
+		return nil, &cluster.NotOwnedError{Provider: Name(), Ref: req.Ref, Owner: owner}
+	}
+	if p.opts.Registry {
+		if err := p.checkRegistry(req.Ref.Name); err != nil {
+			return nil, err
 		}
+	}
+	if owner != p.settings.Owner {
 		if err := p.mark(req.Ref.Name); err != nil {
+			return nil, err
+		}
+	}
+	if p.opts.Registry {
+		if err := p.ensureRegistry(ctx, req.Ref.Name); err != nil {
 			return nil, err
 		}
 	}
@@ -303,12 +347,16 @@ func (p *provider) claim(ctx context.Context, req cluster.Request) (*cluster.Inf
 
 // config is the cluster to create.
 func (p *provider) config() createConfig {
-	return createConfig{NodeImage: p.opts.NodeImage, Workers: p.opts.Workers, Mounts: p.opts.Mounts}
+	return createConfig{
+		NodeImage: p.opts.NodeImage, Workers: p.opts.Workers, Mounts: p.opts.Mounts,
+		Registry: p.opts.Registry,
+	}
 }
 
 // Delete removes the cluster when this caller's record is on it, and the
-// record with it. A missing cluster is not an error, and its leftover
-// record is removed.
+// record with it, and its registry container when this caller made one for
+// it, whatever Options.Registry says now. A missing cluster is not an
+// error, and its leftover record and registry are removed.
 func (p *provider) Delete(_ context.Context, ref cluster.Ref) error {
 	if err := checkName(ref); err != nil {
 		return err
@@ -323,6 +371,9 @@ func (p *provider) Delete(_ context.Context, ref cluster.Ref) error {
 	}
 	if !ok {
 		if owner == p.settings.Owner {
+			if err := p.removeRegistry(ref.Name); err != nil {
+				return err
+			}
 			return p.forget(ref.Name)
 		}
 		return nil
@@ -332,6 +383,9 @@ func (p *provider) Delete(_ context.Context, ref cluster.Ref) error {
 	}
 	if err := p.b.Delete(ref.Name, filepath.Join(p.dir(ref.Name), "kubeconfig")); err != nil {
 		return fmt.Errorf("kind: deleting %q: %w", ref.Name, err)
+	}
+	if err := p.removeRegistry(ref.Name); err != nil {
+		return err
 	}
 	return p.forget(ref.Name)
 }

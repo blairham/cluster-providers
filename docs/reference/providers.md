@@ -61,6 +61,29 @@ containers.
 | `runtime` | The container runtime: `docker` or `podman`. |
 | `workers` | Worker nodes beside the control plane. |
 | `mounts` | Host directories every node mounts: `hostPath` (absolute), `containerPath` (empty means the host path), `readOnly`. |
+| `registry` | Run a local image registry beside a cluster this provider creates (below). Default `false`. |
+
+With `registry: true`, creating a cluster also runs a `registry:2` container named
+`<cluster>-registry`, published on a free port of `127.0.0.1` and connected to the `kind` network,
+following kind's local registry recipe:
+
+- the cluster is created with containerd's `config_path` set to `/etc/containerd/certs.d`, and every
+  node gets `/etc/containerd/certs.d/localhost:<port>/hosts.toml` sending `localhost:<port>` to the
+  registry container, so an image pushed to `localhost:<port>/web:1` from this machine is pulled by
+  that same name in a pod;
+- the KEP-1755 ConfigMap `kube-public/local-registry-hosting` names it (`localRegistryHosting.v1`,
+  with `host: localhost:<port>`), which is how tools in and around the cluster find it;
+- the cluster's `Capabilities.Registry` is `{Push: "localhost:<port>", Pull: "localhost:<port>"}`,
+  read from that ConfigMap, so `Lookup`, `Open` and `Describe` report it whatever the option says.
+
+The container carries the labels `io.github.blairham.cluster-providers.kind.cluster` and
+`io.github.blairham.cluster-providers.kind.owner`, which are its ownership: `Delete` removes it with
+the cluster only when both name that cluster and this caller, and never touches a container it did
+not make. `Ensure` again reuses the registry and its port, starting it if it stopped. A cluster
+that already exists without a registry this caller made for it is refused with a
+`*kind.RegistryError` (matching `kind.ErrRegistry`) before anything changes, adoption included:
+its nodes were not made for one, and retrofitting them is not attempted. Delete and re-create it
+with `registry: true`.
 
 ### `docker`
 
@@ -103,6 +126,9 @@ One k3s server in one docker container, made through the docker Engine API.
 | `dockerHost` | The docker endpoint (`unix://` or `tcp://`). |
 | `tlsDir` | A directory with the endpoint's `ca.pem`, `cert.pem` and `key.pem`. |
 | `disable` | Packaged k3s components to leave out. |
+
+It has no local registry option: its clusters report no `Capabilities.Registry`. Point an engine at
+a registry through the engine's own `registry` option instead, one the k3s node can pull from.
 
 ### `eks` (module `eks`)
 
