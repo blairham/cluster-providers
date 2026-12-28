@@ -5,11 +5,16 @@ package runtime_test
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/pem"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -18,6 +23,8 @@ import (
 
 	"github.com/blairham/cluster-providers/addon"
 	"github.com/blairham/cluster-providers/cluster"
+	"github.com/blairham/cluster-providers/existing"
+	"github.com/blairham/cluster-providers/internal/kubetest"
 	"github.com/blairham/cluster-providers/runtime"
 )
 
@@ -207,7 +214,7 @@ func TestALayeredVClusterAndAddonFromPlugins(t *testing.T) {
   cluster: { provider: mem, options: { size: big } }
   vcluster: { exposure: port-forward }
 `
-	r := f.resolve(t, src, []string{"vcluster.exposure=slot"}, nil, "vcluster")
+	r := f.resolve(t, src, []string{"vcluster.exposure=load-balancer"}, nil, "vcluster")
 	if r.OptionLayers["vcluster.exposure"] != backends.LayerEnv {
 		t.Errorf("vcluster option layers %v", r.OptionLayers)
 	}
@@ -222,7 +229,7 @@ func TestALayeredVClusterAndAddonFromPlugins(t *testing.T) {
 		t.Errorf("host %+v", env.HostInfo)
 	}
 	// The plugin reached the host in this process to name its cluster.
-	if env.Info.ID != "vc-alice-slot-on-mem-shared-big" || env.Info.Provider != "vcluster" {
+	if env.Info.ID != "vc-alice-load-balancer-on-mem-shared-big" || env.Info.Provider != "vcluster" {
 		t.Errorf("info %+v", env.Info)
 	}
 	if !env.Session.Capabilities().Layered || env.Session.Cluster().Name != "alice" {
@@ -347,5 +354,121 @@ func TestWithoutAPluginSourceOnlyCompiledInProvidersOpen(t *testing.T) {
 	}
 	if _, err := runtime.New(runtime.Options{}); !errors.Is(err, cluster.ErrNoOwner) {
 		t.Errorf("New without an owner: %v", err)
+	}
+}
+
+// execHost is a fake API server that answers only a request carrying the
+// exec credential plugin's token, and the kubeconfig that reaches it
+// through that plugin.
+type execHost struct {
+	kubeconfig string // path
+	log        string // the credential plugin's log
+	tokens     []string
+	mu         sync.Mutex
+}
+
+func newExecHost(t *testing.T, credentialPath string) *execHost {
+	t.Helper()
+	dir := t.TempDir()
+	h := &execHost{kubeconfig: filepath.Join(dir, "config"), log: filepath.Join(dir, "credential.log")}
+	routes := kubetest.DefaultRoutes("uid-host")
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.mu.Lock()
+		h.tokens = append(h.tokens, r.Header.Get("Authorization"))
+		h.mu.Unlock()
+		if r.Header.Get("Authorization") != "Bearer "+credentialToken {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		body, ok := routes[r.URL.Path]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(body)) //nolint:errcheck // a fake server
+	}))
+	t.Cleanup(srv.Close)
+	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
+	cfg := `apiVersion: v1
+kind: Config
+current-context: host
+clusters:
+- name: host
+  cluster: {server: "` + srv.URL + `", certificate-authority-data: ` + base64.StdEncoding.EncodeToString(ca) + `}
+users:
+- name: host
+  user:
+    exec:
+      apiVersion: client.authentication.k8s.io/v1
+      command: ` + credentialPath + `
+      interactiveMode: Never
+      env: [{name: RUNTIME_TEST_CREDENTIAL_LOG, value: "` + h.log + `"}]
+contexts:
+- {name: host, context: {cluster: host, user: host}}
+`
+	if err := os.WriteFile(h.kubeconfig, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+// ranIn returns the processes the credential plugin ran for.
+func (h *execHost) ranIn(t *testing.T) []string {
+	t.Helper()
+	b, err := os.ReadFile(h.log)
+	if err != nil {
+		t.Fatalf("the credential plugin never ran: %v", err)
+	}
+	return strings.Fields(string(b))
+}
+
+// TestALayeredVClusterOnAnExecCredentialHost layers the vcluster plugin, with
+// a slot exposure, on the existing provider whose kubeconfig's user runs an
+// exec credential plugin. The plugin claims its slot on the host's API server
+// through the host session served back from this process, so the credential
+// plugin must run in the plugin's process and its token reach the server.
+func TestALayeredVClusterOnAnExecCredentialHost(t *testing.T) {
+	links := newLinks(t, "vcluster", "credential")
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("KUBECONFIG", filepath.Join(t.TempDir(), "absent"))
+	host := newExecHost(t, filepath.Join(links.dir, "credential"))
+	providers := cluster.NewRegistry()
+	if err := providers.Register(existing.Driver()); err != nil {
+		t.Fatal(err)
+	}
+	rt, err := runtime.New(runtime.Options{Tool: "runtime-test", Owner: "test", Providers: providers, Plugins: links})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = rt.Close() }) //nolint:errcheck // the test is over
+	f := fixture{rt: rt}
+	src := `defaults:
+  engine: web
+  cluster: { provider: existing, options: { kubeconfig: "` + host.kubeconfig + `" } }
+  vcluster: { exposure: slot }
+`
+	r := f.resolve(t, src, nil, nil, "vcluster")
+	env, err := rt.Up(t.Context(), runtime.Backend{Resolved: r, Name: "alice", Host: "host"})
+	if err != nil {
+		t.Fatalf("Up: %v", err)
+	}
+	t.Cleanup(func() { _ = env.Close() }) //nolint:errcheck // the test is over
+	if env.HostInfo == nil || env.HostInfo.Provider != "existing" || !strings.Contains(env.Info.ID, "-slot-on-") {
+		t.Errorf("host %+v, info %+v", env.HostInfo, env.Info)
+	}
+	self := strconv.Itoa(os.Getpid())
+	ran := host.ranIn(t)
+	if !slices.ContainsFunc(ran, func(p string) bool { return p != self }) {
+		t.Errorf(
+			"the credential plugin ran only in this process (%s): %v; the vcluster plugin never reached the host",
+			self,
+			ran,
+		)
+	}
+	host.mu.Lock()
+	defer host.mu.Unlock()
+	if !slices.Contains(host.tokens, "Bearer "+credentialToken) {
+		t.Errorf("the credential's token never reached the server: %q", host.tokens)
 	}
 }

@@ -5,12 +5,15 @@ package runtime_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
 
 	"github.com/blairham/stack-spec/engine"
+	"k8s.io/client-go/kubernetes"
 
 	"github.com/blairham/cluster-providers/addon"
 	"github.com/blairham/cluster-providers/cluster"
@@ -38,10 +41,31 @@ func servePlugin() bool {
 		serve.Addon(probeDriver{})
 	case "misnamed":
 		serve.Addon(misnamedDriver{})
+	case "credential":
+		credential()
 	default:
 		return false
 	}
 	return true
+}
+
+// credentialToken is what the exec credential plugin hands out.
+const credentialToken = "exec-token"
+
+// credential is a kubeconfig exec credential plugin: it records the process
+// that ran it in the log its kubeconfig entry names, and prints a token.
+func credential() {
+	f, err := os.OpenFile(os.Getenv("RUNTIME_TEST_CREDENTIAL_LOG"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err == nil {
+		_, _ = fmt.Fprintln(f, os.Getppid()) //nolint:errcheck // a test's log
+		_ = f.Close()                        //nolint:errcheck // a test's log
+	}
+	out := map[string]any{
+		"apiVersion": "client.authentication.k8s.io/v1",
+		"kind":       "ExecCredential",
+		"status":     map[string]any{"token": credentialToken},
+	}
+	_ = json.NewEncoder(os.Stdout).Encode(out) //nolint:errcheck // nothing to report to
 }
 
 // memDriver is a compiled-in provider keeping its clusters in memory.
@@ -207,8 +231,33 @@ func (p *vclusterProvider) Ensure(ctx context.Context, req cluster.Request) (*cl
 	if err != nil {
 		return nil, err
 	}
+	if p.exposure == "slot" {
+		// A slot is claimed on the host's API server: reach it, from this
+		// plugin process, through the host session the caller serves.
+		if err := p.reachHost(ctx); err != nil {
+			return nil, fmt.Errorf("claiming a slot: %w", err)
+		}
+	}
 	i.Created = true
 	return i, nil
+}
+
+func (p *vclusterProvider) reachHost(ctx context.Context) error {
+	hs, err := p.host.Open(ctx, p.hostRef)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = hs.Close() }() //nolint:errcheck // the call has its answer
+	cfg, err := cluster.RESTConfig(ctx, hs)
+	if err != nil {
+		return err
+	}
+	kube, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		return err
+	}
+	_, err = kube.Discovery().ServerVersion()
+	return err
 }
 
 func (*vclusterProvider) Delete(context.Context, cluster.Ref) error { return nil }
