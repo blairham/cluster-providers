@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.0](https://github.com/blairham/cluster-providers/compare/v0.9.0...v0.10.0) (2026-12-28)
+
+
+### Added
+
+* **kind:** opt-in local image registry ([#82](https://github.com/blairham/cluster-providers/issues/82)) ([f6cec63](https://github.com/blairham/cluster-providers/commit/f6cec6309207075f55fca6d0cff11f6f04db8bee))
+
 ## [0.9.0](https://github.com/blairham/cluster-providers/compare/v0.8.0...v0.9.0) (2026-12-28)
 
 
