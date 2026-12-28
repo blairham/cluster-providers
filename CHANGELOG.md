@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.0](https://github.com/blairham/cluster-providers/compare/v0.7.0...v0.8.0) (2026-12-28)
+
+
+### Added
+
+* **runtime:** engines, compiled in or plugins ([#76](https://github.com/blairham/cluster-providers/issues/76)) ([03fc802](https://github.com/blairham/cluster-providers/commit/03fc8025f936a314f11652e48859a57517ad3d6c))
+
 ## [0.7.0](https://github.com/blairham/cluster-providers/compare/v0.6.0...v0.7.0) (2026-12-28)
 
 
