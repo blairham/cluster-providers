@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/blairham/cluster-providers/compare/v0.4.0...v0.5.0) (2026-12-28)
+
+
+### Added
+
+* **runtime:** register add-ons with backends and install a backend's addons ([#52](https://github.com/blairham/cluster-providers/issues/52)) ([c5fef77](https://github.com/blairham/cluster-providers/commit/c5fef77a7aa542426310c8352f49996b63f89e0f))
+
 ## [0.4.0](https://github.com/blairham/cluster-providers/compare/v0.3.0...v0.4.0) (2026-12-28)
 
 
