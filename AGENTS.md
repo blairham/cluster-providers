@@ -39,9 +39,11 @@ decisions).
 | `eks/` | own | provider for EKS clusters, through the AWS SDK: attaches by default; `Options.Create` creates a missing cluster, its managed node groups and the Pod Identity agent, all tagged with the owner, and `Delete` removes only a cluster with that tag; `Planner` reports what `Ensure` would create; grants are Pod Identity associations |
 | `addons/chaosmesh/` | own | the Chaos Mesh add-on, from its vendored chart |
 | `plugin/` | own | the plugin protocol: the `cluster/provider` and `cluster/addon` families (protocol 1), `RawOptions` checked against the `Schema` a plugin reports, the gRPC definition (`proto/`, generated into `pluginv1/`), `serve` (a driver as a plugin binary) and `dial` (a launched plugin as a driver) |
+| `kube/` | own | standalone helpers on client-go alone: `kubeconfig` (a per-environment file store, and explicit export into a named kubeconfig file), `client` (a REST config from kubeconfig bytes), `apply` (server-side apply and label-scoped removal), `wait` (rollouts, namespaces, conditions) and `lock` (a cross-process file lock) |
 
 The modules other than the main one carry what the main one must not: the Helm SDK, (`k3s`) the
-docker Engine API client, or (`eks`) the AWS SDK. Each sub-module requires the main module at
+docker Engine API client, or (`eks`) the AWS SDK. `kube` is the exception: it does not require the
+main module at all, so a tool can use it without the provider contract. Each other sub-module requires the main module at
 a tagged release and replaces it with `../` for development in this repository. release-please
 releases every module from one commit, tagging the sub-modules `<path>/vX.Y.Z` (`k3s/v0.0.0`), so a
 sub-module that uses something new in the main module requires the version that release will tag:
@@ -75,12 +77,22 @@ module; `modules_test.go` fails when a module is missing from `go.work`, the pac
 - **A kubeconfig's credential plugin is the other exception.** `cluster.RESTConfig` accepts a
   kubeconfig whose user runs an exec credential plugin, and client-go runs it with the embedding
   program's environment plus the entry's own env. Refusing such kubeconfigs would make `existing`
-  unusable with most hosted clusters. No other package may depart from the rules.
+  unusable with most hosted clusters. `kube/client` makes the same exception for the same reason.
+  No other package may depart from the rules.
 - **`eks` never loads AWS configuration.** The SDK's loader reads the environment and the home
   directory, so the caller passes an `aws.Config` (`eks.New`), or the program registering the driver
   passes a `LoadConfig` (`eks.Driver`) that may read them; the library itself does not. Its tokens
   are presigned STS requests made in-process, and its sessions mint a new kubeconfig per
   `Kubeconfig` call (`session.WithKubeconfigFunc`), since a token lasts minutes.
+- **`kube` writes kubeconfig files only where it is told to.** A `kubeconfig.Store` keeps one
+  self-contained file per environment (mode 0600, directory 0700), by default under
+  `$XDG_STATE_HOME/<tool>/kubeconfig`, which `DefaultDir` works out from an environment the caller
+  passes. `Export` merges into a file the caller names, never one it found through `KUBECONFIG` or
+  the home directory, never changes the current context unless asked, and refuses to overwrite a
+  cluster or user another context refers to. Every write is atomic (temporary file and rename)
+  under a `lock.Lock` flock beside the file, which is not kubectl's own `<file>.lock`.
+  `client.FromKubeconfig` shares `cluster.RESTConfig`'s rules, credential plugins included, and
+  `kube/apply` is a standalone copy of `internal/apply` that the main module has not moved to yet.
 - **Add-ons are cloud-neutral.** The service stand-ins are plain Redis and Kafka at stable
   in-cluster names; mapping them to a cloud's names belongs to a cloud-specific add-on bundle that
   builds on them, not here.
