@@ -267,6 +267,11 @@ func TestALayeredVClusterAndAddonFromPlugins(t *testing.T) {
 	if out == nil || out.Values["p.url"] != "http://probe" {
 		t.Errorf("outputs %+v", env.Outputs)
 	}
+	// What Install returned crossed the wire and is kept, endpoints included.
+	want := addon.Endpoint{Name: "web", Namespace: "probe", Service: "probe", Port: 8080}
+	if st := env.Addons["probe"]; st == nil || !st.Installed || len(st.Endpoints) != 1 || st.Endpoints[0] != want {
+		t.Errorf("add-on statuses %+v", env.Addons)
+	}
 	if !slices.Contains(f.ev.messages(), "probing alice") {
 		t.Errorf("the plugin's progress did not arrive: %q", f.ev.messages())
 	}

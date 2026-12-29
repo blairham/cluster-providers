@@ -60,7 +60,7 @@ jobs:
           esac
           case "$name" in
             k3s|vcluster|eks) type=cluster/provider family=cluster-provider ;;
-            chaosmesh) type=cluster/addon family=cluster-addon ;;
+            chaosmesh|prometheus) type=cluster/addon family=cluster-addon ;;
             *) echo "::error::plugins/$name is not a plugin this workflow publishes"; exit 1 ;;
           esac
           {

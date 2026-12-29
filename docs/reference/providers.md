@@ -199,8 +199,8 @@ like a provider, and `addon.Registry.AddTo` registers them with a backends regis
 
 ## Plugins
 
-`k3s`, `vcluster` and `eks` (`cluster/provider/<name>`) and `chaosmesh` (`cluster/addon/chaosmesh`)
-are also published as plugin binaries, each serving its driver with `plugin/serve`;
+`k3s`, `vcluster` and `eks` (`cluster/provider/<name>`) and `chaosmesh` and `prometheus`
+(`cluster/addon/<name>`) are also published as plugin binaries, each serving its driver with `plugin/serve`;
 `plugin/dial` makes a launched plugin an ordinary driver again. Over the wire a cluster is plain
 data, and typed errors, progress events and a layered driver's host cross it. A plugin's release is
 tagged `plugins/<name>/vX.Y.Z`, built for linux and darwin (amd64, arm64), published to

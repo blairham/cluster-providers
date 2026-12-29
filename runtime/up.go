@@ -76,6 +76,10 @@ type Env struct {
 	Info     *cluster.Info
 	HostInfo *cluster.Info
 	Outputs  map[string]*addon.Outputs
+	// Addons is the status each add-on's Install returned, by add-on name:
+	// its version and where it is reached inside the cluster. Nil when no
+	// add-on was installed.
+	Addons   map[string]*addon.Status
 	progress cluster.ProgressFunc
 	ref      cluster.Ref
 	hostRef  cluster.Ref
@@ -181,9 +185,14 @@ func (rt *Runtime) install(ctx context.Context, b Backend, e *Env) error {
 			return err
 		}
 		e.addons = append(e.addons, a)
-		if _, err := a.Install(ctx, e.Session); err != nil {
+		st, err := a.Install(ctx, e.Session)
+		if err != nil {
 			return fmt.Errorf("installing %s: %w", c.Name, err)
 		}
+		if e.Addons == nil {
+			e.Addons = map[string]*addon.Status{}
+		}
+		e.Addons[c.Name] = st
 		if o, ok := a.(addon.Outputter); ok {
 			out, err := o.Outputs(ctx)
 			if err != nil {

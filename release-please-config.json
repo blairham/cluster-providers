@@ -71,7 +71,8 @@
         "plugins/k3s",
         "plugins/vcluster",
         "plugins/eks",
-        "plugins/chaosmesh"
+        "plugins/chaosmesh",
+        "plugins/prometheus"
       ]
     },
     "chart": {
@@ -131,6 +132,11 @@
     },
     "plugins/chaosmesh": {
       "component": "plugins/chaosmesh",
+      "include-component-in-tag": true,
+      "tag-separator": "/"
+    },
+    "plugins/prometheus": {
+      "component": "plugins/prometheus",
       "include-component-in-tag": true,
       "tag-separator": "/"
     }

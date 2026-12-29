@@ -64,7 +64,8 @@ jobs:
           go run "$PLUGIN_REGISTRY" dev keygen
           key="$XDG_CONFIG_HOME/blairham/dev-key.pem"
           for p in k3s:cluster/provider:cluster-provider vcluster:cluster/provider:cluster-provider \
-                   eks:cluster/provider:cluster-provider chaosmesh:cluster/addon:cluster-addon; do
+                   eks:cluster/provider:cluster-provider chaosmesh:cluster/addon:cluster-addon \
+                   prometheus:cluster/addon:cluster-addon; do
             IFS=: read -r name type family <<<"$p"
             args=()
             for arch in amd64 arm64; do

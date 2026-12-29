@@ -11,6 +11,7 @@ use (
 	./plugins/chaosmesh
 	./plugins/eks
 	./plugins/k3s
+	./plugins/prometheus
 	./plugins/vcluster
 	./runtime
 	./vcluster

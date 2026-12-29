@@ -309,7 +309,10 @@ func (*probe) Name() string { return "probe" }
 
 func (p *probe) Install(ctx context.Context, s cluster.Session) (*addon.Status, error) {
 	cluster.Report(ctx, cluster.Event{Source: "probe", Op: cluster.OpInstall, Message: "probing " + s.Cluster().Name})
-	return &addon.Status{Installed: true, Ready: true, Version: "v1"}, nil
+	return &addon.Status{
+		Installed: true, Ready: true, Version: "v1",
+		Endpoints: []addon.Endpoint{{Name: "web", Namespace: "probe", Service: "probe", Port: 8080}},
+	}, nil
 }
 
 func (p *probe) Status(context.Context, cluster.Session) (*addon.Status, error) {
