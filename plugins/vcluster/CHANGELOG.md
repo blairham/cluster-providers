@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1](https://github.com/blairham/cluster-providers/compare/plugins/vcluster/v0.1.0...plugins/vcluster/v0.1.1) (2026-12-29)
+
+
+### Fixed
+
+* **vcluster:** Delete waits for the host namespace to go, and Ensure waits out one being deleted ([#96](https://github.com/blairham/cluster-providers/issues/96)) ([6e678fe](https://github.com/blairham/cluster-providers/commit/6e678fe04e0529e9ddfe9b8550c1bc67aa490f93))
+
 ## [0.1.0](https://github.com/blairham/cluster-providers/compare/plugins/vcluster/v0.0.0...plugins/vcluster/v0.1.0) (2026-12-28)
 
 
