@@ -6,12 +6,14 @@
 // container CPU and memory can be read for any workload on the cluster.
 //
 // On a layered cluster the server runs on the host, where the kubelets are,
-// and its endpoint names the host Service.
+// and its endpoint names the host Service; with [Options.Relay] it names a
+// relay in the layered cluster instead.
 package prometheus
 
 import (
 	"context"
 	"fmt"
+	"net"
 	"strconv"
 	"time"
 
@@ -53,6 +55,13 @@ type Options struct {
 	// Timeout bounds how long Install waits for the server. Zero means
 	// five minutes.
 	Timeout time.Duration `yaml:"timeout"`
+	// Relay, on a layered cluster, also runs a relay in the layered
+	// cluster: a Service of the same namespace and name whose pod forwards
+	// to the host's server. Its endpoint then names the relay, which a
+	// client of the layered cluster can port-forward to; the layered
+	// cluster's API can neither proxy nor forward to a host Service. It
+	// changes nothing on a plain cluster.
+	Relay bool `yaml:"relay"`
 }
 
 // Name returns the name the add-on registers under.
@@ -120,6 +129,15 @@ func target(s cluster.Session) cluster.Session {
 		return h
 	}
 	return s
+}
+
+// relayed reports whether s gets a relay: a layered cluster, with Relay.
+func (p *prom) relayed(s cluster.Session) bool {
+	if !p.opts.Relay || s == nil {
+		return false
+	}
+	_, ok := s.Host()
+	return ok
 }
 
 func (p *prom) labels() map[string]string { return apply.Labels(p.opts.Owner, name) }
@@ -280,7 +298,126 @@ func (p *prom) Install(ctx context.Context, s cluster.Session) (*addon.Status, e
 	if err != nil {
 		return nil, fmt.Errorf("prometheus: waiting for the server: %w", err)
 	}
+	if p.relayed(s) {
+		return p.installRelay(ctx, c, s, st)
+	}
 	return st, nil
+}
+
+// installRelay applies the relay in the layered cluster, aimed at the host
+// Service's cluster IP (pods of a layered cluster run on the host), and
+// waits for it.
+func (p *prom) installRelay(
+	ctx context.Context,
+	host *apply.Client,
+	s cluster.Session,
+	st *addon.Status,
+) (*addon.Status, error) {
+	svc, err := host.Kube.CoreV1().Services(p.opts.Namespace).Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("prometheus: reading the host's Service: %w", err)
+	}
+	if svc.Spec.ClusterIP == "" || svc.Spec.ClusterIP == corev1.ClusterIPNone {
+		return nil, fmt.Errorf("prometheus: the host's Service %s/%s has no cluster IP to relay to", p.opts.Namespace, name)
+	}
+	c, err := p.client(ctx, s)
+	if err != nil {
+		return nil, err
+	}
+	objs, err := p.relayAll(ctx, c, net.JoinHostPort(svc.Spec.ClusterIP, strconv.Itoa(port)))
+	if err != nil {
+		return nil, err
+	}
+	if err = c.Apply(ctx, objs, p.labels()); err != nil {
+		return nil, fmt.Errorf("prometheus: the relay: %w", err)
+	}
+	err = apply.Poll(ctx, 2*time.Second, func(ctx context.Context) (bool, error) {
+		ok, rerr := p.relayReady(ctx, c)
+		return ok, rerr
+	})
+	if err != nil {
+		return nil, fmt.Errorf("prometheus: waiting for the relay: %w", err)
+	}
+	return st, nil
+}
+
+// relayName names the relay's Deployment; its Service is the server's name.
+const relayName = name + "-relay"
+
+// relayImage is socat, pinned by digest.
+const relayImage = "docker.io/alpine/socat:1.8.0.3@sha256:beb4a68d9e4fe6b0f21ea774a0fde6c31f580dde6368939ed70100c5385b015e"
+
+func relaySelector() map[string]string { return map[string]string{"app.kubernetes.io/name": relayName} }
+
+// relayObjects are the relay's Deployment, forwarding to to (host:port),
+// and its Service, at the server's namespace, name and port.
+func (p *prom) relayObjects(to string) ([]*unstructured.Unstructured, error) {
+	replicas := int32(1)
+	meta := func(n string) metav1.ObjectMeta { return metav1.ObjectMeta{Name: n, Namespace: p.opts.Namespace} }
+	return apply.Objects(
+		&appsv1.Deployment{
+			TypeMeta:   tm("apps/v1", "Deployment"),
+			ObjectMeta: meta(relayName),
+			Spec: appsv1.DeploymentSpec{
+				Replicas: &replicas,
+				Selector: &metav1.LabelSelector{MatchLabels: relaySelector()},
+				Template: corev1.PodTemplateSpec{
+					ObjectMeta: metav1.ObjectMeta{Labels: relaySelector()},
+					Spec: corev1.PodSpec{Containers: []corev1.Container{{
+						Name:  "relay",
+						Image: relayImage,
+						Args:  []string{"TCP-LISTEN:" + strconv.Itoa(port) + ",fork,reuseaddr", "TCP:" + to},
+						Ports: []corev1.ContainerPort{{Name: portName, ContainerPort: port}},
+						ReadinessProbe: &corev1.Probe{
+							ProbeHandler:  corev1.ProbeHandler{TCPSocket: &corev1.TCPSocketAction{Port: intstr.FromString(portName)}},
+							PeriodSeconds: 2,
+						},
+						Resources: corev1.ResourceRequirements{
+							Requests: corev1.ResourceList{
+								corev1.ResourceCPU: resource.MustParse("10m"), corev1.ResourceMemory: resource.MustParse("16Mi"),
+							},
+							Limits: corev1.ResourceList{
+								corev1.ResourceCPU: resource.MustParse("200m"), corev1.ResourceMemory: resource.MustParse("64Mi"),
+							},
+						},
+					}}},
+				},
+			},
+		},
+		&corev1.Service{
+			TypeMeta:   tm("v1", "Service"),
+			ObjectMeta: meta(name),
+			Spec: corev1.ServiceSpec{
+				Selector: relaySelector(),
+				Ports:    []corev1.ServicePort{{Name: portName, Port: port, TargetPort: intstr.FromString(portName)}},
+			},
+		},
+	)
+}
+
+// relayAll is relayObjects after the namespace when the relay makes it.
+func (p *prom) relayAll(ctx context.Context, c *apply.Client, to string) ([]*unstructured.Unstructured, error) {
+	nsObj, err := apply.Namespace(ctx, c.Kube, p.opts.Namespace, p.labels())
+	if err != nil {
+		return nil, fmt.Errorf("prometheus: %w", err)
+	}
+	objs, err := p.relayObjects(to)
+	if err != nil {
+		return nil, err
+	}
+	return append(nsObj, objs...), nil
+}
+
+// relayReady reports whether this owner's relay is available.
+func (p *prom) relayReady(ctx context.Context, c *apply.Client) (bool, error) {
+	d, err := c.Kube.AppsV1().Deployments(p.opts.Namespace).Get(ctx, relayName, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("prometheus: %w", err)
+	}
+	return apply.Carries(d.Labels, p.labels()) && apply.Ready(d), nil
 }
 
 // refuseForeign refuses to take over a server another owner, or no one,
@@ -312,7 +449,21 @@ func (p *prom) Status(ctx context.Context, s cluster.Session) (*addon.Status, er
 	if err != nil {
 		return nil, err
 	}
-	return p.status(ctx, c)
+	st, err := p.status(ctx, c)
+	if err != nil || !p.relayed(s) || !st.Ready {
+		return st, err
+	}
+	// The server is ready; the endpoint is usable only once the relay is.
+	rc, err := p.client(ctx, s)
+	if err != nil {
+		return nil, err
+	}
+	ok, err := p.relayReady(ctx, rc)
+	if err != nil {
+		return nil, err
+	}
+	st.Ready = ok
+	return st, nil
 }
 
 func (p *prom) status(ctx context.Context, c *apply.Client) (*addon.Status, error) {
@@ -339,6 +490,19 @@ func (p *prom) status(ctx context.Context, c *apply.Client) (*addon.Status, erro
 func (p *prom) Uninstall(ctx context.Context, s cluster.Session) error {
 	if err := p.check(); err != nil {
 		return err
+	}
+	if p.relayed(s) {
+		rc, err := p.client(ctx, s)
+		if err != nil {
+			return err
+		}
+		objs, err := p.relayAll(ctx, rc, "")
+		if err != nil {
+			return err
+		}
+		if err = rc.Remove(ctx, objs, p.labels()); err != nil {
+			return fmt.Errorf("prometheus: the relay: %w", err)
+		}
 	}
 	c, err := p.client(ctx, target(s))
 	if err != nil {

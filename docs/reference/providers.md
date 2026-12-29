@@ -193,9 +193,23 @@ like a provider, and `addon.Registry.AddTo` registers them with a backends regis
 
 | Add-on | Options |
 |---|---|
-| `prometheus` | `namespace`, `scrapeInterval`, `timeout` |
+| `prometheus` | `namespace`, `scrapeInterval`, `timeout`, `relay` |
 | `standins` | `namespace`, `redis`, `kafka`, `timeout`: plain Redis and Kafka at stable in-cluster names |
-| `chaosmesh` (module `addons/chaosmesh`) | `namespace`, `socketPath`, `nodes`, `timeout`; from its vendored chart |
+| `chaosmesh` (module `addons/chaosmesh`) | `namespace`, `socketPath`, `nodes`, `timeout`, `placement`; from its vendored chart |
+
+On a layered cluster (a vcluster), both `prometheus` and `chaosmesh` install on the host, where the
+nodes are. Two options change that for a client that sees only the layered cluster:
+
+- `prometheus`'s `relay: true` keeps the server on the host and adds a relay in the layered cluster, a
+  Service at the server's namespace, name and port whose pod forwards to the host Service's cluster IP.
+  The endpoint then names the relay, which a client of the layered cluster can port-forward to (its API
+  can neither proxy nor forward to a host Service). Status is ready once the relay is.
+- `chaosmesh`'s `placement: cluster` installs Chaos Mesh in the layered cluster itself, so its
+  resources are visible there and select the layered cluster's own pods. The default, `host`, keeps it
+  on the host.
+
+On k3s, set `chaosmesh`'s `socketPath` to `/run/k3s/containerd/containerd.sock`: k3s runs its own
+containerd there, not at containerd's default path.
 
 ## Plugins
 

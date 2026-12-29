@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/blairham/cluster-providers v0.6.0
-	github.com/blairham/cluster-providers/addons/chaosmesh v0.3.0
+	github.com/blairham/cluster-providers/addons/chaosmesh v0.4.0
 	github.com/blairham/cluster-providers/plugin v0.1.0
 	github.com/blairham/plugin-registry v0.5.0
 )
