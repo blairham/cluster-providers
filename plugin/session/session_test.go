@@ -36,10 +36,11 @@ func (*brokers) GRPCClient(_ context.Context, br *goplugin.GRPCBroker, _ *grpc.C
 func pair(t *testing.T) (lender, receiver *goplugin.GRPCBroker) {
 	t.Helper()
 	p := &brokers{server: make(chan *goplugin.GRPCBroker, 1)}
-	client, server := goplugin.TestPluginGRPCConn(t, false, map[string]goplugin.Plugin{"b": p})
+	// The server is not stopped: go-plugin's GRPCServer.Stop races with the
+	// helper's own Serve goroutine. Closing the client ends the connection.
+	client, _ := goplugin.TestPluginGRPCConn(t, false, map[string]goplugin.Plugin{"b": p})
 	t.Cleanup(func() {
 		_ = client.Close() //nolint:errcheck // test teardown
-		server.Stop()
 	})
 	raw, err := client.Dispense("b")
 	if err != nil {
