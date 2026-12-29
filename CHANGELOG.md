@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.12.0](https://github.com/blairham/cluster-providers/compare/v0.11.0...v0.12.0) (2026-12-29)
+
+
+### Added
+
+* prometheus add-on plugin, runtime.Attach, and add-on statuses on runtime.Env ([#88](https://github.com/blairham/cluster-providers/issues/88)) ([59c665e](https://github.com/blairham/cluster-providers/commit/59c665eaaf8b59aad1cf4209c53cea194616a21d)), closes [#87](https://github.com/blairham/cluster-providers/issues/87)
+* **runtime:** uninstall only the add-ons an Up installed ([#91](https://github.com/blairham/cluster-providers/issues/91)) ([73fc32e](https://github.com/blairham/cluster-providers/commit/73fc32e7203db1850055babf965d93337ff8f70e)), closes [#90](https://github.com/blairham/cluster-providers/issues/90)
+
 ## [0.11.0](https://github.com/blairham/cluster-providers/compare/v0.10.0...v0.11.0) (2026-12-29)
 
 
