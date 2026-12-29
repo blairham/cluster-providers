@@ -235,6 +235,44 @@ func TestUpRefusesAClusterItDoesNotOwnUnlessAdopting(t *testing.T) {
 	}
 }
 
+func TestAttachNeverCreatesInstallsOrDeletes(t *testing.T) {
+	f := newFixture(t)
+	r := f.resolve(
+		t,
+		"defaults:\n  engine: web\n  cluster: { provider: mem }\n  addons: [{ name: note, options: { text: hi } }]\n",
+		nil,
+		nil,
+	)
+
+	// Nothing there: not found, and nothing made.
+	_, err := f.rt.Attach(t.Context(), runtime.Backend{Resolved: r, Name: "dev"})
+	if !errors.Is(err, cluster.ErrNotFound) {
+		t.Fatalf("Attach to a missing cluster: %v, want ErrNotFound", err)
+	}
+	if f.mem.st.has("dev") {
+		t.Fatal("Attach created the cluster")
+	}
+
+	// A cluster someone else made is attached as it is.
+	f.mem.st.clusters["dev"] = "someone-else"
+	env, err := f.rt.Attach(t.Context(), runtime.Backend{Resolved: r, Name: "dev"})
+	if err != nil {
+		t.Fatalf("Attach: %v", err)
+	}
+	if !env.Attached() || env.Info.Created || env.Session.Cluster().Name != "dev" {
+		t.Errorf("attached %t, info %+v, session %+v", env.Attached(), env.Info, env.Session.Cluster())
+	}
+	if len(*f.notes) != 0 || env.Addons != nil {
+		t.Errorf("Attach installed add-ons: %q %+v", *f.notes, env.Addons)
+	}
+	if err = env.Down(t.Context(), runtime.Down{Uninstall: true, Delete: true}); err == nil {
+		t.Error("Down with Delete on an attached environment succeeded")
+	}
+	if f.mem.st.clusters["dev"] != "someone-else" || len(*f.notes) != 0 {
+		t.Errorf("Down touched an attached cluster: owner %q, add-on calls %q", f.mem.st.clusters["dev"], *f.notes)
+	}
+}
+
 func TestALayeredVClusterAndAddonFromPlugins(t *testing.T) {
 	f := newFixture(t, "vcluster", "probe")
 	src := `defaults:
@@ -266,6 +304,11 @@ func TestALayeredVClusterAndAddonFromPlugins(t *testing.T) {
 	out := env.Outputs["probe"]
 	if out == nil || out.Values["p.url"] != "http://probe" {
 		t.Errorf("outputs %+v", env.Outputs)
+	}
+	// What Install returned crossed the wire and is kept, endpoints included.
+	want := addon.Endpoint{Name: "web", Namespace: "probe", Service: "probe", Port: 8080}
+	if st := env.Addons["probe"]; st == nil || !st.Installed || len(st.Endpoints) != 1 || st.Endpoints[0] != want {
+		t.Errorf("add-on statuses %+v", env.Addons)
 	}
 	if !slices.Contains(f.ev.messages(), "probing alice") {
 		t.Errorf("the plugin's progress did not arrive: %q", f.ev.messages())

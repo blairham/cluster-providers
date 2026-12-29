@@ -4,7 +4,8 @@
 # carry heavy dependencies (the Helm SDK), so a consumer of the main module
 # never pulls them. Every target runs in each.
 MODULES := . chart vcluster k3s eks kube addons/chaosmesh plugin runtime \
-	plugins/k3s plugins/vcluster plugins/eks plugins/chaosmesh
+	plugins/k3s plugins/vcluster plugins/eks plugins/chaosmesh \
+	plugins/prometheus
 
 all: build
 
