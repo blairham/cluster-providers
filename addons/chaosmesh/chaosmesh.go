@@ -86,7 +86,18 @@ type Options struct {
 	// Timeout bounds how long Install waits for Chaos Mesh. Zero means ten
 	// minutes.
 	Timeout time.Duration `yaml:"timeout"`
+	// Placement is where Chaos Mesh goes on a layered cluster: "host"
+	// (empty means it), where the nodes are, or "cluster", the layered
+	// cluster itself, so a client of it sees Chaos Mesh's resources and
+	// selects its own pods. On a plain cluster both are that cluster.
+	Placement string `yaml:"placement"`
 }
+
+// Placements.
+const (
+	PlacementHost    = "host"
+	PlacementCluster = "cluster"
+)
 
 func (o Options) withDefaults() Options {
 	if o.Namespace == "" {
@@ -94,6 +105,9 @@ func (o Options) withDefaults() Options {
 	}
 	if o.SocketPath == "" {
 		o.SocketPath = "/run/containerd/containerd.sock"
+	}
+	if o.Placement == "" {
+		o.Placement = PlacementHost
 	}
 	if o.Timeout == 0 {
 		o.Timeout = 10 * time.Minute
@@ -117,6 +131,12 @@ func (o Options) check() error {
 	}
 	if o.Timeout < 0 {
 		problems = append(problems, "a negative timeout")
+	}
+	if o.Placement != PlacementHost && o.Placement != PlacementCluster {
+		problems = append(
+			problems,
+			fmt.Sprintf("placement %q is neither %q nor %q", o.Placement, PlacementHost, PlacementCluster),
+		)
 	}
 	if problems != nil {
 		return &cluster.OptionsError{Provider: release, Problems: problems}
@@ -172,8 +192,11 @@ func (*mesh) Name() string { return release }
 func (m *mesh) labels() map[string]string { return apply.Labels(m.opts.Owner, release) }
 
 // target is where the add-on goes: the host when the cluster is layered,
-// since that is where the nodes are.
-func target(s cluster.Session) cluster.Session {
+// since that is where the nodes are, unless the placement is the cluster.
+func (m *mesh) target(s cluster.Session) cluster.Session {
+	if m.opts.Placement == PlacementCluster {
+		return s
+	}
 	if h, ok := s.Host(); ok {
 		return h
 	}
@@ -288,7 +311,7 @@ func (m *mesh) Install(ctx context.Context, s cluster.Session) (*addon.Status, e
 	if err := m.opts.check(); err != nil {
 		return nil, err
 	}
-	c, err := m.client(ctx, target(s))
+	c, err := m.client(ctx, m.target(s))
 	if err != nil {
 		return nil, err
 	}
@@ -486,7 +509,7 @@ func (m *mesh) Status(ctx context.Context, s cluster.Session) (*addon.Status, er
 	if err := m.opts.check(); err != nil {
 		return nil, err
 	}
-	c, err := m.client(ctx, target(s))
+	c, err := m.client(ctx, m.target(s))
 	if err != nil {
 		return nil, err
 	}
@@ -539,7 +562,7 @@ func (m *mesh) Uninstall(ctx context.Context, s cluster.Session) error {
 	if err := m.opts.check(); err != nil {
 		return err
 	}
-	c, err := m.client(ctx, target(s))
+	c, err := m.client(ctx, m.target(s))
 	if err != nil {
 		return err
 	}

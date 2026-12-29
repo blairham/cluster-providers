@@ -104,8 +104,17 @@ func TestOptionsAreChecked(t *testing.T) {
 func TestALayeredClusterInstallsOnTheHost(t *testing.T) {
 	host := session.New(engine.Cluster{Name: "host"}, nil, cluster.Capabilities{})
 	vc := session.New(engine.Cluster{Name: "vc"}, nil, cluster.Capabilities{Layered: true}, session.WithHost(host, nil))
-	if target(vc) != host || target(host) != host {
+	m := newMesh(t, Options{Owner: "me"})
+	if m.target(vc) != host || m.target(host) != host {
 		t.Error("the add-on does not go to the host of a layered cluster, and only there")
+	}
+	in := newMesh(t, Options{Owner: "me", Placement: PlacementCluster})
+	if in.target(vc) != vc || in.target(host) != host {
+		t.Error("placement cluster does not put the add-on on the layered cluster itself")
+	}
+	if err := (Options{Owner: "me", Placement: "nodes"}).withDefaults().check(); err == nil ||
+		!strings.Contains(err.Error(), `placement "nodes"`) {
+		t.Errorf("an unknown placement: %v", err)
 	}
 }
 
