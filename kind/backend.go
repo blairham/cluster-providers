@@ -5,6 +5,7 @@ package kind
 
 import (
 	"slices"
+	"strings"
 
 	"sigs.k8s.io/kind/pkg/apis/config/v1alpha4"
 	kindcluster "sigs.k8s.io/kind/pkg/cluster"
@@ -16,6 +17,8 @@ type createConfig struct {
 	NodeImage string
 	Workers   int
 	Mounts    []Mount
+	// Ports are published from the control-plane node only.
+	Ports []Port
 	// Registry points the nodes' containerd at per-registry hosts files,
 	// where the provider then names the local registry.
 	Registry bool
@@ -70,6 +73,7 @@ func (l library) Create(name string, c createConfig, kubeconfigPath string) erro
 	for i := range cfg.Nodes {
 		cfg.Nodes[i].ExtraMounts = extraMounts(c.Mounts)
 	}
+	cfg.Nodes[0].ExtraPortMappings = portMappings(c.Ports)
 	if c.Registry {
 		cfg.ContainerdConfigPatches = []string{containerdRegistryPatch()}
 	}
@@ -97,6 +101,29 @@ func extraMounts(ms []Mount) []v1alpha4.Mount {
 			to = m.HostPath
 		}
 		out = append(out, v1alpha4.Mount{HostPath: m.HostPath, ContainerPath: to, Readonly: m.ReadOnly})
+	}
+	return out
+}
+
+// portMappings are the ports as the kind library takes them, on
+// 127.0.0.1 and TCP unless a port says otherwise.
+func portMappings(ps []Port) []v1alpha4.PortMapping {
+	out := make([]v1alpha4.PortMapping, 0, len(ps))
+	for _, p := range ps {
+		addr := p.ListenAddress
+		if addr == "" {
+			addr = localhost
+		}
+		proto := v1alpha4.PortMappingProtocolTCP
+		if strings.EqualFold(p.Protocol, ProtocolUDP) {
+			proto = v1alpha4.PortMappingProtocolUDP
+		}
+		out = append(out, v1alpha4.PortMapping{
+			ContainerPort: int32(p.ContainerPort), //nolint:gosec // New checks 1 to 65535
+			HostPort:      int32(p.HostPort),      //nolint:gosec // New checks 1 to 65535
+			ListenAddress: addr,
+			Protocol:      proto,
+		})
 	}
 	return out
 }

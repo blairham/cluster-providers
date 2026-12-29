@@ -49,9 +49,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -85,6 +87,11 @@ type Options struct {
 	// mount a host path. They are fixed when the cluster is made: an
 	// existing cluster keeps the mounts it was made with.
 	Mounts []Mount `yaml:"mounts"`
+	// Ports publish ports of the control-plane node on this machine, so a
+	// NodePort Service (or a hostPort) is reached at a fixed local port.
+	// Like Mounts, they are fixed when the cluster is made: an existing
+	// cluster keeps the ports it was made with.
+	Ports []Port `yaml:"ports"`
 	// Registry runs a local image registry beside a cluster this provider
 	// creates: a registry:2 container named <cluster>-registry, published
 	// on a free port of 127.0.0.1 and on the kind network, with every
@@ -105,6 +112,29 @@ type Mount struct {
 	ContainerPath string `yaml:"containerPath"`
 	ReadOnly      bool   `yaml:"readOnly"`
 }
+
+// The protocols a [Port] may publish.
+const (
+	ProtocolTCP = "TCP"
+	ProtocolUDP = "UDP"
+)
+
+// Port is a port of the control-plane node published on this machine.
+type Port struct {
+	// ListenAddress is the local address it is published on; empty means
+	// 127.0.0.1, so nothing is reachable from other machines unless asked.
+	ListenAddress string `yaml:"listenAddress"`
+	// Protocol is "TCP" (the default) or "UDP".
+	Protocol string `yaml:"protocol"`
+	// HostPort is the port on this machine, 1 to 65535.
+	HostPort int `yaml:"hostPort"`
+	// ContainerPort is the node's port, 1 to 65535: a NodePort Service's
+	// node port, or a pod's hostPort.
+	ContainerPort int `yaml:"containerPort"`
+}
+
+// localhost is where a [Port] is published by default.
+const localhost = "127.0.0.1"
 
 // readyTimeout bounds how long create waits for the control plane.
 const readyTimeout = 5 * time.Minute
@@ -151,6 +181,7 @@ func New(o Options, s cluster.Settings) (cluster.Provider, error) {
 			problems = append(problems, fmt.Sprintf("mounts[%d].containerPath: %q is not an absolute path", i, m.ContainerPath))
 		}
 	}
+	problems = append(problems, portProblems(o.Ports)...)
 	switch {
 	case s.StateDir == "":
 		problems = append(problems, "the kind provider needs a state directory for ownership records and kubeconfigs")
@@ -161,6 +192,45 @@ func New(o Options, s cluster.Settings) (cluster.Provider, error) {
 		return nil, &cluster.OptionsError{Provider: Name(), Problems: problems}
 	}
 	return newProvider(o, s, libraryBackend(o.Runtime), cliContainers(o.Runtime)), nil
+}
+
+// portProblems checks the ports: in range, a known protocol, a valid
+// listen address, and no local address, port and protocol published twice.
+func portProblems(ports []Port) []string {
+	var problems []string
+	seen := map[string]int{}
+	for i, p := range ports {
+		if p.HostPort < 1 || p.HostPort > 65535 {
+			problems = append(problems, fmt.Sprintf("ports[%d].hostPort: %d is not between 1 and 65535", i, p.HostPort))
+		}
+		if p.ContainerPort < 1 || p.ContainerPort > 65535 {
+			problems = append(
+				problems,
+				fmt.Sprintf("ports[%d].containerPort: %d is not between 1 and 65535", i, p.ContainerPort),
+			)
+		}
+		proto := strings.ToUpper(p.Protocol)
+		switch proto {
+		case "":
+			proto = ProtocolTCP
+		case ProtocolTCP, ProtocolUDP:
+		default:
+			problems = append(problems, fmt.Sprintf("ports[%d].protocol: %q is not TCP or UDP", i, p.Protocol))
+		}
+		addr := p.ListenAddress
+		if addr == "" {
+			addr = localhost
+		} else if net.ParseIP(addr) == nil {
+			problems = append(problems, fmt.Sprintf("ports[%d].listenAddress: %q is not an IP address", i, addr))
+		}
+		key := net.JoinHostPort(addr, strconv.Itoa(p.HostPort)) + "/" + proto
+		if j, dup := seen[key]; dup {
+			problems = append(problems, fmt.Sprintf("ports[%d]: %s is also ports[%d]", i, key, j))
+		} else {
+			seen[key] = i
+		}
+	}
+	return problems
 }
 
 func newProvider(o Options, s cluster.Settings, b backend, rt containers) *provider {
@@ -349,7 +419,7 @@ func (p *provider) claim(ctx context.Context, req cluster.Request) (*cluster.Inf
 func (p *provider) config() createConfig {
 	return createConfig{
 		NodeImage: p.opts.NodeImage, Workers: p.opts.Workers, Mounts: p.opts.Mounts,
-		Registry: p.opts.Registry,
+		Ports: p.opts.Ports, Registry: p.opts.Registry,
 	}
 }
 

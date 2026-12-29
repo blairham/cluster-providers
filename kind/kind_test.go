@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"sigs.k8s.io/kind/pkg/apis/config/v1alpha4"
+
 	"github.com/blairham/cluster-providers/cluster"
 	"github.com/blairham/cluster-providers/internal/kubetest"
 )
@@ -88,6 +90,22 @@ func TestNewChecksOptionsAndSettings(t *testing.T) {
 		{Options{Workers: -1}, cluster.Settings{Owner: "me", StateDir: dir}},
 		{Options{Mounts: []Mount{{HostPath: "relative"}}}, cluster.Settings{Owner: "me", StateDir: dir}},
 		{Options{Mounts: []Mount{{HostPath: "/src", ContainerPath: "src"}}}, cluster.Settings{Owner: "me", StateDir: dir}},
+		{Options{Ports: []Port{{HostPort: 0, ContainerPort: 30080}}}, cluster.Settings{Owner: "me", StateDir: dir}},
+		{Options{Ports: []Port{{HostPort: 8080, ContainerPort: 70000}}}, cluster.Settings{Owner: "me", StateDir: dir}},
+		{
+			Options{Ports: []Port{{HostPort: 8080, ContainerPort: 30080, Protocol: "SCTP"}}},
+			cluster.Settings{Owner: "me", StateDir: dir},
+		},
+		{
+			Options{Ports: []Port{{HostPort: 8080, ContainerPort: 30080, ListenAddress: "localhost"}}},
+			cluster.Settings{Owner: "me", StateDir: dir},
+		},
+		{
+			Options{
+				Ports: []Port{{HostPort: 8080, ContainerPort: 30080}, {HostPort: 8080, ContainerPort: 30081, Protocol: "tcp"}},
+			},
+			cluster.Settings{Owner: "me", StateDir: dir},
+		},
 		{Options{}, cluster.Settings{Owner: "me"}},
 		{Options{}, cluster.Settings{Owner: "me", StateDir: "relative"}},
 	}
@@ -288,6 +306,45 @@ func TestSessionNamesItsNodes(t *testing.T) {
 	if n.Runtime != "docker" || n.Network != "kind" ||
 		!slices.Equal(n.Names, []string{"dev-control-plane", "dev-worker"}) {
 		t.Errorf("Nodes = %+v", n)
+	}
+}
+
+// The same host port may be published once per protocol and per address.
+func TestNewAcceptsDistinctPorts(t *testing.T) {
+	o := Options{Ports: []Port{
+		{HostPort: 4566, ContainerPort: 30566},
+		{HostPort: 4566, ContainerPort: 30566, Protocol: "UDP"},
+		{HostPort: 4566, ContainerPort: 30567, ListenAddress: "0.0.0.0"},
+	}}
+	if _, err := New(o, cluster.Settings{Owner: "me", StateDir: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Ports reach the cluster the provider asks the kind library for, on the
+// control-plane node only, on 127.0.0.1 and TCP unless told otherwise.
+func TestEnsurePublishesPorts(t *testing.T) {
+	p, b := setup(t)
+	p.opts.Ports = []Port{
+		{HostPort: 4566, ContainerPort: 30566},
+		{HostPort: 5353, ContainerPort: 30053, Protocol: "udp", ListenAddress: "0.0.0.0"},
+	}
+	p.opts.Workers = 1
+	var got createConfig
+	b.onCreate = func(_ string, c createConfig, _ string) error { got = c; return nil }
+	if _, err := p.Ensure(t.Context(), cluster.Request{Ref: cluster.Ref{Name: "dev"}}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got.Ports, p.opts.Ports) {
+		t.Fatalf("created with ports %+v", got.Ports)
+	}
+	pm := portMappings(got.Ports)
+	want := []v1alpha4.PortMapping{
+		{HostPort: 4566, ContainerPort: 30566, ListenAddress: "127.0.0.1", Protocol: v1alpha4.PortMappingProtocolTCP},
+		{HostPort: 5353, ContainerPort: 30053, ListenAddress: "0.0.0.0", Protocol: v1alpha4.PortMappingProtocolUDP},
+	}
+	if !slices.Equal(pm, want) {
+		t.Errorf("kind port mappings = %+v, want %+v", pm, want)
 	}
 }
 
