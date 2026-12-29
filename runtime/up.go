@@ -79,11 +79,19 @@ type Env struct {
 	// Addons is the status each add-on's Install returned, by add-on name:
 	// its version and where it is reached inside the cluster. Nil when no
 	// add-on was installed.
-	Addons   map[string]*addon.Status
-	progress cluster.ProgressFunc
-	ref      cluster.Ref
-	hostRef  cluster.Ref
-	addons   []addon.Addon
+	Addons map[string]*addon.Status
+	// Installed names, in install order, the add-ons this Up installed:
+	// those whose Status, read just before Install, said they were not on
+	// the cluster yet. An add-on that was already there, or whose Status
+	// could not be read, is not in it, and [Down.UninstallInstalled]
+	// leaves it alone.
+	Installed []string
+	progress  cluster.ProgressFunc
+	ref       cluster.Ref
+	hostRef   cluster.Ref
+	addons    []addon.Addon
+	// installed are the add-ons named in Installed, in the same order.
+	installed []addon.Addon
 	// attached is an Env from Attach, whose Down removes nothing.
 	attached bool
 }
@@ -96,6 +104,10 @@ func (e *Env) Attached() bool { return e.attached }
 type Down struct {
 	// Uninstall removes the add-ons, last installed first.
 	Uninstall bool
+	// UninstallInstalled removes only the add-ons this Up installed
+	// ([Env.Installed]), last first, and never one that was on the cluster
+	// before. Uninstall, when set too, wins.
+	UninstallInstalled bool
 	// Delete deletes the environment's cluster (the vcluster, when there is
 	// one). DeleteHost also deletes the host cluster; leave it off for a
 	// shared host.
@@ -223,9 +235,15 @@ func (rt *Runtime) install(ctx context.Context, b Backend, e *Env) error {
 			return err
 		}
 		e.addons = append(e.addons, a)
+		before, serr := a.Status(ctx, e.Session)
+		found := serr != nil || (before != nil && before.Installed)
 		st, err := a.Install(ctx, e.Session)
 		if err != nil {
 			return fmt.Errorf("installing %s: %w", c.Name, err)
+		}
+		if !found {
+			e.Installed = append(e.Installed, c.Name)
+			e.installed = append(e.installed, a)
 		}
 		if e.Addons == nil {
 			e.Addons = map[string]*addon.Status{}
@@ -298,17 +316,24 @@ func (e *Env) Down(ctx context.Context, d Down) error {
 	if e.progress != nil {
 		ctx = cluster.WithProgress(ctx, e.progress)
 	}
-	if e.attached && (d.Uninstall || d.Delete || d.DeleteHost) {
+	if e.attached && (d.Uninstall || d.UninstallInstalled || d.Delete || d.DeleteHost) {
 		return errors.Join(
 			fmt.Errorf("runtime: %q was attached, not brought up: Down removes nothing from it", e.ref.Name),
 			e.Close(),
 		)
 	}
 	var errs []error
-	if d.Uninstall && e.Session != nil {
-		for i := len(e.addons) - 1; i >= 0; i-- {
-			if err := e.addons[i].Uninstall(ctx, e.Session); err != nil {
-				errs = append(errs, fmt.Errorf("uninstalling %s: %w", e.addons[i].Name(), err))
+	remove := e.addons
+	if !d.Uninstall {
+		remove = nil
+		if d.UninstallInstalled {
+			remove = e.installed
+		}
+	}
+	if e.Session != nil {
+		for i := len(remove) - 1; i >= 0; i-- {
+			if err := remove[i].Uninstall(ctx, e.Session); err != nil {
+				errs = append(errs, fmt.Errorf("uninstalling %s: %w", remove[i].Name(), err))
 			}
 		}
 	}

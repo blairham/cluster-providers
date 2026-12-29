@@ -174,6 +174,57 @@ func (f fixture) resolve(t *testing.T, src string, env, sets []string, plugins .
 	return r
 }
 
+// UninstallInstalled removes the add-ons this Up installed, last first, and
+// leaves one that was on the cluster before the Up.
+func TestUninstallInstalledLeavesWhatWasThere(t *testing.T) {
+	f := newFixture(t)
+	r := f.resolve(t, "defaults: { engine: web, cluster: { provider: mem } }\n", nil, nil)
+	// An earlier Up installed "owner" and kept the cluster.
+	env, err := f.rt.Up(t.Context(), runtime.Backend{
+		Resolved: r, Name: "dev",
+		Addons: []runtime.AddonChoice{{Name: "note", Options: []byte("text: owner")}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(env.Installed, []string{"note"}) {
+		t.Fatalf("first Up installed %q", env.Installed)
+	}
+	if err = env.Close(); err != nil {
+		t.Fatal(err)
+	}
+	*f.notes = (*f.notes)[:0:0]
+	*f.notes = append(*f.notes, "install owner on dev")
+
+	env, err = f.rt.Up(t.Context(), runtime.Backend{
+		Resolved: r, Name: "dev",
+		Addons: []runtime.AddonChoice{
+			{Name: "note", Options: []byte("text: owner")},
+			{Name: "note", Options: []byte("text: a")},
+			{Name: "note", Options: []byte("text: b")},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(env.Installed, []string{"note", "note"}) {
+		t.Fatalf("Installed %q, want the two notes this Up installed", env.Installed)
+	}
+	if err = env.Down(t.Context(), runtime.Down{UninstallInstalled: true}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"install owner on dev", "install owner on dev", "install a on dev", "install b on dev",
+		"uninstall b on dev", "uninstall a on dev",
+	}
+	if !slices.Equal(*f.notes, want) {
+		t.Errorf("add-on calls %q, want %q", *f.notes, want)
+	}
+	if !f.mem.st.has("dev") {
+		t.Error("Down without Delete deleted the cluster")
+	}
+}
+
 func TestUpAndDownOnACompiledInProvider(t *testing.T) {
 	f := newFixture(t)
 	r := f.resolve(t, "defaults: { engine: web, cluster: { provider: mem, options: { size: small } } }\n",
