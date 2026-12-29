@@ -235,6 +235,44 @@ func TestUpRefusesAClusterItDoesNotOwnUnlessAdopting(t *testing.T) {
 	}
 }
 
+func TestAttachNeverCreatesInstallsOrDeletes(t *testing.T) {
+	f := newFixture(t)
+	r := f.resolve(
+		t,
+		"defaults:\n  engine: web\n  cluster: { provider: mem }\n  addons: [{ name: note, options: { text: hi } }]\n",
+		nil,
+		nil,
+	)
+
+	// Nothing there: not found, and nothing made.
+	_, err := f.rt.Attach(t.Context(), runtime.Backend{Resolved: r, Name: "dev"})
+	if !errors.Is(err, cluster.ErrNotFound) {
+		t.Fatalf("Attach to a missing cluster: %v, want ErrNotFound", err)
+	}
+	if f.mem.st.has("dev") {
+		t.Fatal("Attach created the cluster")
+	}
+
+	// A cluster someone else made is attached as it is.
+	f.mem.st.clusters["dev"] = "someone-else"
+	env, err := f.rt.Attach(t.Context(), runtime.Backend{Resolved: r, Name: "dev"})
+	if err != nil {
+		t.Fatalf("Attach: %v", err)
+	}
+	if !env.Attached() || env.Info.Created || env.Session.Cluster().Name != "dev" {
+		t.Errorf("attached %t, info %+v, session %+v", env.Attached(), env.Info, env.Session.Cluster())
+	}
+	if len(*f.notes) != 0 || env.Addons != nil {
+		t.Errorf("Attach installed add-ons: %q %+v", *f.notes, env.Addons)
+	}
+	if err = env.Down(t.Context(), runtime.Down{Uninstall: true, Delete: true}); err == nil {
+		t.Error("Down with Delete on an attached environment succeeded")
+	}
+	if f.mem.st.clusters["dev"] != "someone-else" || len(*f.notes) != 0 {
+		t.Errorf("Down touched an attached cluster: owner %q, add-on calls %q", f.mem.st.clusters["dev"], *f.notes)
+	}
+}
+
 func TestALayeredVClusterAndAddonFromPlugins(t *testing.T) {
 	f := newFixture(t, "vcluster", "probe")
 	src := `defaults:

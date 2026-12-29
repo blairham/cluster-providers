@@ -84,7 +84,13 @@ type Env struct {
 	ref      cluster.Ref
 	hostRef  cluster.Ref
 	addons   []addon.Addon
+	// attached is an Env from Attach, whose Down removes nothing.
+	attached bool
 }
+
+// Attached says whether e came from [Runtime.Attach]: its cluster existed
+// before, and Down never removes anything from it.
+func (e *Env) Attached() bool { return e.attached }
 
 // Down says what [Env.Down] removes.
 type Down struct {
@@ -124,8 +130,40 @@ func (rt *Runtime) Up(ctx context.Context, b Backend) (*Env, error) {
 	return e, nil
 }
 
-// cluster opens the provider and the vcluster layer, ensures both and opens
-// the session.
+// Attach opens a session to b's cluster, which must already exist: the
+// provider looks it up (and, for a layered backend, the host and the
+// vcluster) and never creates anything, and no add-on is installed. A
+// missing cluster is the provider's [cluster.ErrNotFound]. b.Addons and
+// b.Adopt are ignored. The Env's Down removes nothing: Uninstall, Delete
+// and DeleteHost are refused with an error, and the session is closed.
+func (rt *Runtime) Attach(ctx context.Context, b Backend) (*Env, error) {
+	if b.Resolved == nil {
+		return nil, errors.New("runtime: no resolved backend")
+	}
+	if b.Name == "" {
+		return nil, errors.New("runtime: no environment name")
+	}
+	if rt.o.Progress != nil {
+		ctx = cluster.WithProgress(ctx, rt.o.Progress)
+	}
+	e := &Env{ref: cluster.Ref{Name: b.Name}, progress: rt.o.Progress, attached: true}
+	if err := rt.cluster(ctx, b, e); err != nil {
+		_ = e.Close() //nolint:errcheck // attaching failed already; that error is the one to report
+		return nil, err
+	}
+	return e, nil
+}
+
+// ensure ensures ref on p, or for an attached Env only looks it up.
+func (e *Env) ensure(ctx context.Context, p cluster.Provider, ref cluster.Ref, adopt bool) (*cluster.Info, error) {
+	if e.attached {
+		return p.Lookup(ctx, ref)
+	}
+	return p.Ensure(ctx, cluster.Request{Ref: ref, Adopt: adopt})
+}
+
+// cluster opens the provider and the vcluster layer, ensures (or, attaching,
+// looks up) both and opens the session.
 func (rt *Runtime) cluster(ctx context.Context, b Backend, e *Env) error {
 	r := b.Resolved
 	s := rt.Settings()
@@ -148,7 +186,7 @@ func (rt *Runtime) cluster(ctx context.Context, b Backend, e *Env) error {
 		if e.hostRef.Name == "" {
 			e.hostRef.Name = b.Name
 		}
-		if e.HostInfo, err = e.host.Ensure(ctx, cluster.Request{Ref: e.hostRef, Adopt: b.Adopt}); err != nil {
+		if e.HostInfo, err = e.ensure(ctx, e.host, e.hostRef, b.Adopt); err != nil {
 			return fmt.Errorf("host cluster %q on %s: %w", e.hostRef.Name, name, err)
 		}
 		layer := cluster.VClusterLayer()
@@ -160,7 +198,7 @@ func (rt *Runtime) cluster(ctx context.Context, b Backend, e *Env) error {
 			return fmt.Errorf("opening %s on %s: %w", layer, name, err)
 		}
 	}
-	if e.Info, err = e.provider.Ensure(ctx, cluster.Request{Ref: e.ref, Adopt: b.Adopt}); err != nil {
+	if e.Info, err = e.ensure(ctx, e.provider, e.ref, b.Adopt); err != nil {
 		return fmt.Errorf("cluster %q on %s: %w", b.Name, e.provider.Name(), err)
 	}
 	if e.Session, err = e.provider.Open(ctx, e.ref); err != nil {
@@ -259,6 +297,12 @@ func addonOptions(d addon.Driver, c AddonChoice) (any, error) {
 func (e *Env) Down(ctx context.Context, d Down) error {
 	if e.progress != nil {
 		ctx = cluster.WithProgress(ctx, e.progress)
+	}
+	if e.attached && (d.Uninstall || d.Delete || d.DeleteHost) {
+		return errors.Join(
+			fmt.Errorf("runtime: %q was attached, not brought up: Down removes nothing from it", e.ref.Name),
+			e.Close(),
+		)
 	}
 	var errs []error
 	if d.Uninstall && e.Session != nil {
