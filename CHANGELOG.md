@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.11.0](https://github.com/blairham/cluster-providers/compare/v0.10.0...v0.11.0) (2026-12-29)
+
+
+### Added
+
+* **kind:** publish node ports on this machine with Options.Ports ([#85](https://github.com/blairham/cluster-providers/issues/85)) ([9e90ce5](https://github.com/blairham/cluster-providers/commit/9e90ce5f04e88f8216f24e1383b2ab33966f0279))
+* **plugin:** export session lending as plugin/session ([#84](https://github.com/blairham/cluster-providers/issues/84)) ([50b66fe](https://github.com/blairham/cluster-providers/commit/50b66fedec353bd0fd9491d7794375647591098f))
+
 ## [0.10.0](https://github.com/blairham/cluster-providers/compare/v0.9.0...v0.10.0) (2026-12-28)
 
 

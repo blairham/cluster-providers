@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/blairham/cluster-providers/compare/plugin/v0.2.0...plugin/v0.3.0) (2026-12-29)
+
+
+### Added
+
+* **plugin:** export session lending as plugin/session ([#84](https://github.com/blairham/cluster-providers/issues/84)) ([50b66fe](https://github.com/blairham/cluster-providers/commit/50b66fedec353bd0fd9491d7794375647591098f))
+
 ## [0.2.0](https://github.com/blairham/cluster-providers/compare/plugin/v0.1.0...plugin/v0.2.0) (2026-12-28)
 
 
