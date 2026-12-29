@@ -82,15 +82,23 @@ func (s *AddonServer) session(d *pluginv1.SessionData) (cluster.Session, func() 
 	if d == nil || d.GetBrokerId() == 0 {
 		return nil, nil, errors.New("no session to install on")
 	}
-	if s.broker == nil {
+	return ReceiveSession(s.broker, d)
+}
+
+// ReceiveSession reaches a session the other side lends on broker
+// ([LendSession]), and returns it with what drops the connection. The
+// lender owns the session: closing it here only drops the connection.
+func ReceiveSession(broker *goplugin.GRPCBroker, d *pluginv1.SessionData) (cluster.Session, func() error, error) {
+	if d == nil || d.GetBrokerId() == 0 {
+		return nil, nil, errors.New("no session was lent")
+	}
+	if broker == nil {
 		return nil, nil, errors.New("no broker to reach the session through")
 	}
-	conn, err := s.broker.Dial(d.GetBrokerId())
+	conn, err := broker.Dial(d.GetBrokerId())
 	if err != nil {
 		return nil, nil, fmt.Errorf("reaching the session: %w", err)
 	}
-	// The caller owns the session: closing it here only drops the
-	// connection.
 	sess, err := newSession(pluginv1.NewSessionClient(conn), d, false, nil)
 	if err != nil {
 		_ = conn.Close() //nolint:errcheck // the session failed already; that error is the one to report
@@ -206,21 +214,32 @@ func (a *remoteAddon) Name() string { return a.name }
 // lend serves sess on the broker until the returned function is called,
 // and returns it as data naming that connection.
 func (a *remoteAddon) lend(sess cluster.Session) (*pluginv1.SessionData, func(), error) {
+	return LendSession(a.broker, sess)
+}
+
+// LendSession serves sess on broker until the returned function is called,
+// and returns it as data naming that connection, for the other side's
+// [ReceiveSession]. sess stays the caller's: the other side cannot close
+// it.
+func LendSession(broker *goplugin.GRPCBroker, sess cluster.Session) (*pluginv1.SessionData, func(), error) {
 	if sess == nil {
 		return nil, nil, errors.New("no session")
+	}
+	if broker == nil {
+		return nil, nil, errors.New("no broker to lend the session on")
 	}
 	ss := NewSessions(false)
 	d, err := ss.Add(sess)
 	if err != nil {
 		return nil, nil, err
 	}
-	id := a.broker.NextId()
+	id := broker.NextId()
 	setBroker(d, id)
 	var (
 		mu  sync.Mutex
 		srv *grpc.Server
 	)
-	go a.broker.AcceptAndServe(id, func(opts []grpc.ServerOption) *grpc.Server {
+	go broker.AcceptAndServe(id, func(opts []grpc.ServerOption) *grpc.Server {
 		g := grpc.NewServer(opts...)
 		pluginv1.RegisterSessionServer(g, ss)
 		mu.Lock()
