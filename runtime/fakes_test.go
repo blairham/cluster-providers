@@ -362,8 +362,19 @@ func (n *note) Install(_ context.Context, s cluster.Session) (*addon.Status, err
 	return &addon.Status{Installed: true, Ready: true}, nil
 }
 
-func (*note) Status(context.Context, cluster.Session) (*addon.Status, error) {
-	return &addon.Status{Installed: true, Ready: true}, nil
+// Status says installed when the log's latest call for this note on this
+// cluster is an install, as a real add-on finds its objects.
+func (n *note) Status(_ context.Context, s cluster.Session) (*addon.Status, error) {
+	suffix := " " + n.text + " on " + s.Cluster().Name
+	for i := len(*n.log) - 1; i >= 0; i-- {
+		switch (*n.log)[i] {
+		case "install" + suffix:
+			return &addon.Status{Installed: true, Ready: true}, nil
+		case "uninstall" + suffix:
+			return &addon.Status{}, nil
+		}
+	}
+	return &addon.Status{}, nil
 }
 
 func (n *note) Uninstall(_ context.Context, s cluster.Session) error {
