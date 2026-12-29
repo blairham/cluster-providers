@@ -193,6 +193,26 @@ func (p *provider) info(
 	}, nil
 }
 
+// settle waits for the virtual cluster's host namespace to be gone when it
+// is being deleted; any other state is left to Ensure.
+func (p *provider) settle(ctx context.Context, hc *hostClient, ref cluster.Ref) error {
+	vc := p.instance(ref)
+	ns, err := hc.kube.CoreV1().Namespaces().Get(ctx, vc.Namespace, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("vcluster %s: reading its host namespace: %w", ref.Name, err)
+	}
+	if ns.DeletionTimestamp == nil {
+		return nil
+	}
+	if err = hc.namespaceGone(ctx, vc.Namespace); err != nil {
+		return fmt.Errorf("vcluster %s: waiting for its host namespace, being deleted, to be gone: %w", ref.Name, err)
+	}
+	return nil
+}
+
 // Lookup reports a virtual cluster from its host namespace. It changes
 // nothing.
 func (p *provider) Lookup(ctx context.Context, ref cluster.Ref) (*cluster.Info, error) {
@@ -222,6 +242,12 @@ func (p *provider) Ensure(ctx context.Context, req cluster.Request) (*cluster.In
 	}
 	defer func() { _ = hs.Close() }()
 
+	// A namespace still being deleted (an earlier Delete that did not wait,
+	// or was interrupted) is a cluster on its way out: wait it out, then
+	// create a new one.
+	if serr := p.settle(ctx, hc, req.Ref); serr != nil {
+		return nil, serr
+	}
 	info, err := p.info(ctx, hs, hc, req.Ref)
 	switch {
 	case err == nil && info.Owner == p.settings.Owner:
@@ -512,6 +538,11 @@ func (p *provider) Delete(ctx context.Context, ref cluster.Ref) error {
 	err = hc.kube.CoreV1().Namespaces().Delete(ctx, vc.Namespace, metav1.DeleteOptions{})
 	if err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("vcluster %s: deleting its host namespace: %w", ref.Name, err)
+	}
+	// Deleted means gone: an Ensure of the same name right after must not
+	// find the namespace still terminating and take it for a live cluster.
+	if err = hc.namespaceGone(ctx, vc.Namespace); err != nil {
+		return fmt.Errorf("vcluster %s: waiting for its host namespace to be deleted: %w", ref.Name, err)
 	}
 	return nil
 }
