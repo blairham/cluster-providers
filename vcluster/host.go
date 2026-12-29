@@ -11,6 +11,8 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/fields"
+	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/discovery/cached/memory"
 	"k8s.io/client-go/dynamic"
@@ -109,4 +111,50 @@ func carries(have, want map[string]string) bool {
 		}
 	}
 	return true
+}
+
+// namespaceGone waits until the namespace name no longer exists: it reads
+// it, then watches it from that read, so a namespace still being deleted
+// (its finalizers running) is waited out, and returns once it is deleted.
+// A watch that ends or reports an error is opened again from a new read.
+func (hc *hostClient) namespaceGone(ctx context.Context, name string) error {
+	for {
+		ns, err := hc.kube.CoreV1().Namespaces().Get(ctx, name, metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("reading namespace %s: %w", name, err)
+		}
+		w, err := hc.kube.CoreV1().Namespaces().Watch(ctx, metav1.ListOptions{
+			FieldSelector:   fields.OneTermEqualSelector("metadata.name", name).String(),
+			ResourceVersion: ns.ResourceVersion,
+		})
+		if err != nil {
+			return fmt.Errorf("watching namespace %s: %w", name, err)
+		}
+		gone, err := deleted(ctx, w)
+		w.Stop()
+		if gone || err != nil {
+			return err
+		}
+	}
+}
+
+// deleted reads w until a Deleted event (true), until it ends or reports
+// an error (false: read again), or until ctx is done.
+func deleted(ctx context.Context, w watch.Interface) (bool, error) {
+	for {
+		select {
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case ev, ok := <-w.ResultChan():
+			if !ok || ev.Type == watch.Error {
+				return false, nil
+			}
+			if ev.Type == watch.Deleted {
+				return true, nil
+			}
+		}
+	}
 }
