@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/blairham/cluster-providers/compare/addons/chaosmesh/v0.3.0...addons/chaosmesh/v0.4.0) (2026-12-29)
+
+
+### Added
+
+* **addons:** a Prometheus relay and an in-cluster Chaos Mesh for layered clusters ([#93](https://github.com/blairham/cluster-providers/issues/93)) ([447cb9f](https://github.com/blairham/cluster-providers/commit/447cb9f3f304626c0643c4016ec3b393ad1860fa))
+
 ## [0.3.0](https://github.com/blairham/cluster-providers/compare/addons/chaosmesh/v0.2.0...addons/chaosmesh/v0.3.0) (2026-12-28)
 
 

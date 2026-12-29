@@ -1,1 +1,1 @@
-{".":"0.12.0","chart":"0.0.0","vcluster":"0.4.0","k3s":"0.2.0","eks":"0.2.0","addons/chaosmesh":"0.3.0","kube":"0.0.0","plugin":"0.3.0","runtime":"0.4.0","plugins/k3s":"0.0.0","plugins/vcluster":"0.1.0","plugins/eks":"0.0.0","plugins/chaosmesh":"0.0.0","plugins/prometheus":"0.0.0"}
+{".":"0.13.0","chart":"0.0.0","vcluster":"0.4.0","k3s":"0.2.0","eks":"0.2.0","addons/chaosmesh":"0.4.0","kube":"0.0.0","plugin":"0.3.0","runtime":"0.4.0","plugins/k3s":"0.0.0","plugins/vcluster":"0.1.0","plugins/eks":"0.0.0","plugins/chaosmesh":"0.1.0","plugins/prometheus":"0.1.0"}
